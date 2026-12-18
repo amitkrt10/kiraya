@@ -5,7 +5,7 @@ import { Activity, ArrowDownLeft, ArrowRight, ArrowUpRight, Bell, Building2, Cal
 import { createClient } from "@/lib/supabase/client";
 import { money, shortDate } from "@/lib/money";
 
-type Tab = "overview" | "properties" | "tenants" | "leases" | "payments" | "requests" | "meters" | "deposits" | "exits" | "notes";
+type Tab = "overview" | "properties" | "tenants" | "leases" | "payments" | "requests" | "meters" | "deposits" | "exits" | "notes" | "team";
 type Row = Record<string, any>;
 const tabs: { id: Tab; label: string; icon: typeof Home }[] = [
   { id:"overview",label:"Overview",icon:Home }, { id:"properties",label:"Properties",icon:Building2 },
@@ -13,6 +13,7 @@ const tabs: { id: Tab; label: string; icon: typeof Home }[] = [
   { id:"payments",label:"Payments",icon:CreditCard }, { id:"requests",label:"Service requests",icon:Settings2 },
   { id:"meters",label:"Meter readings",icon:Zap }, { id:"deposits",label:"Deposits",icon:ShieldCheck },
   { id:"exits",label:"Move-outs",icon:LogOut }, { id:"notes",label:"Notes",icon:StickyNote },
+  { id:"team",label:"Admin access",icon:Users },
 ];
 
 export default function Dashboard({ displayName, email }: { displayName: string; email: string }) {
@@ -28,13 +29,20 @@ export default function Dashboard({ displayName, email }: { displayName: string;
   const [menuOpen, setMenuOpen] = useState(false);
   const [credentials, setCredentials] = useState<{loginId:string;password:string}|null>(null);
   const [accessLinks, setAccessLinks] = useState<Row[]>([]);
+  const [ownerId, setOwnerId] = useState("");
+  const [userId, setUserId] = useState("");
 
   const refresh = useCallback(async () => {
     setBusy(true);
-    const names = ["properties","units","tenants","leases","rent_charges","payments","maintenance_requests","meter_readings","deposit_transactions","tenant_access","tenant_exits","notes"];
-    const results = await Promise.all(names.map((name) => supabase.from(name).select("*").limit(500)));
+    const names = ["properties","units","tenants","leases","rent_charges","payments","maintenance_requests","meter_readings","deposit_transactions","tenant_access","tenant_exits","notes","workspace_admins"];
+    const [results, authResult, ownerResult] = await Promise.all([
+      Promise.all(names.map((name) => supabase.from(name).select("*").limit(500))),
+      supabase.auth.getUser(),
+      supabase.rpc("current_owner_id"),
+    ]);
     const next: Record<string,Row[]> = {};
     results.forEach((r,i) => { next[names[i]] = r.data || []; });
+    setUserId(authResult.data.user?.id || ""); setOwnerId(ownerResult.data || "");
     setRows(next); setAccessLinks(next.tenant_access || []); setBusy(false);
   }, [supabase]);
   useEffect(() => { void refresh(); }, [refresh]);
@@ -60,29 +68,31 @@ export default function Dashboard({ displayName, email }: { displayName: string;
       const get=(key:string)=>String(formData.get(key)||"").trim();
       const { data:{user} } = await supabase.auth.getUser();
       if (!user) throw new Error("Please sign in again.");
+      const {data:workspaceOwnerId,error:ownerError}=await supabase.rpc("current_owner_id");
+      if(ownerError||!workspaceOwnerId)throw new Error("Could not load your workspace.");
       if (modal === "property") {
-        const { data:p,error }=await supabase.from("properties").insert({owner_id:user.id,name:get("name"),address:get("address"),city:get("city"),property_type:get("property_type")}).select().single();
+        const { data:p,error }=await supabase.from("properties").insert({owner_id:workspaceOwnerId,name:get("name"),address:get("address"),city:get("city"),property_type:get("property_type")}).select().single();
         if(error)throw error;
-        const { error:unitError }=await supabase.from("units").insert({owner_id:user.id,property_id:p.id,label:get("unit"),bedrooms:Number(get("bedrooms")||1)});
+        const { error:unitError }=await supabase.from("units").insert({owner_id:workspaceOwnerId,property_id:p.id,label:get("unit"),bedrooms:Number(get("bedrooms")||1)});
         if(unitError)throw unitError;
         say("Property added to your portfolio.");
       } else if (modal === "tenant") {
-        const {error}=await supabase.from("tenants").insert({owner_id:user.id,name:get("name"),email:get("email")||null,phone:get("phone")||null,notes:get("notes")||null}); if(error)throw error; say("Tenant added.");
+        const {error}=await supabase.from("tenants").insert({owner_id:workspaceOwnerId,name:get("name"),email:get("email")||null,phone:get("phone")||null,notes:get("notes")||null}); if(error)throw error; say("Tenant added.");
       } else if (modal === "lease") {
         const unit=units.find(u=>u.id===get("unit_id")); if(!unit)throw new Error("Choose a unit first.");
-        const {data:l,error}=await supabase.from("leases").insert({owner_id:user.id,property_id:unit.property_id,unit_id:unit.id,tenant_id:get("tenant_id"),start_date:get("start_date"),end_date:get("end_date")||null,monthly_rent:Number(get("monthly_rent")),deposit_amount:Number(get("deposit_amount")||0),billing_day:Number(get("billing_day")||1),status:"active"}).select().single(); if(error)throw error;
+        const {data:l,error}=await supabase.from("leases").insert({owner_id:workspaceOwnerId,property_id:unit.property_id,unit_id:unit.id,tenant_id:get("tenant_id"),start_date:get("start_date"),end_date:get("end_date")||null,monthly_rent:Number(get("monthly_rent")),deposit_amount:Number(get("deposit_amount")||0),billing_day:Number(get("billing_day")||1),status:"active"}).select().single(); if(error)throw error;
         await supabase.from("units").update({status:"occupied"}).eq("id",unit.id);
         const start=new Date(`${get("start_date")}T00:00:00`); const month=start.toISOString().slice(0,7); const periodStart=`${month}-01`; const end=new Date(start.getFullYear(),start.getMonth()+1,0).toISOString().slice(0,10); const due=new Date(start.getFullYear(),start.getMonth(),Math.min(Number(get("billing_day")||1),28)).toISOString().slice(0,10);
-        await supabase.from("rent_charges").insert({owner_id:user.id,lease_id:l.id,tenant_id:get("tenant_id"),label:"Rent",period_start:periodStart,period_end:end,due_date:due,amount:Number(get("monthly_rent"))});
+        await supabase.from("rent_charges").insert({owner_id:workspaceOwnerId,lease_id:l.id,tenant_id:get("tenant_id"),label:"Rent",period_start:periodStart,period_end:end,due_date:due,amount:Number(get("monthly_rent"))});
         say("Lease started. First rent charge added.");
       } else if (modal === "charge") {
         const l=leases.find(v=>v.id===get("lease_id")); if(!l)throw new Error("Choose a lease.");
         const period=get("period_start"); const date=new Date(`${period}T00:00:00`); const end=new Date(date.getFullYear(),date.getMonth()+1,0).toISOString().slice(0,10);
-        const {error}=await supabase.from("rent_charges").insert({owner_id:user.id,lease_id:l.id,tenant_id:l.tenant_id,label:get("label")||"Rent",period_start:`${period}-01`,period_end:end,due_date:get("due_date"),amount:Number(get("amount"))}); if(error)throw error; say("Charge added to the rent ledger.");
+        const {error}=await supabase.from("rent_charges").insert({owner_id:workspaceOwnerId,lease_id:l.id,tenant_id:l.tenant_id,label:get("label")||"Rent",period_start:`${period}-01`,period_end:end,due_date:get("due_date"),amount:Number(get("amount"))}); if(error)throw error; say("Charge added to the rent ledger.");
       } else if (modal === "payment") {
         const l=leases.find(v=>v.id===get("lease_id"));
         const paymentAmount=Number(get("amount"));
-        const {error}=await supabase.from("payments").insert({owner_id:user.id,tenant_id:l?.tenant_id||get("tenant_id"),lease_id:l?.id||null,paid_on:get("paid_on"),amount:paymentAmount,method:get("method"),reference:get("reference")||null,notes:get("notes")||null}); if(error)throw error;
+        const {error}=await supabase.from("payments").insert({owner_id:workspaceOwnerId,tenant_id:l?.tenant_id||get("tenant_id"),lease_id:l?.id||null,paid_on:get("paid_on"),amount:paymentAmount,method:get("method"),reference:get("reference")||null,notes:get("notes")||null}); if(error)throw error;
         if(l) {
           let remaining=paymentAmount;
           const {data:dueRows}=await supabase.from("rent_charges").select("id,amount,paid_amount").eq("lease_id",l.id).eq("status","due").order("due_date");
@@ -97,10 +107,10 @@ export default function Dashboard({ displayName, email }: { displayName: string;
         say("Payment recorded.");
       } else if (modal === "meter") {
         const l=leases.find(v=>v.id===get("lease_id")); if(!l)throw new Error("Choose a lease.");
-        const {error}=await supabase.from("meter_readings").insert({owner_id:user.id,lease_id:l.id,reading_type:get("reading_type"),reading_value:Number(get("reading_value")),reading_date:get("reading_date"),notes:get("notes")||null}); if(error)throw error; say("Meter reading saved.");
+        const {error}=await supabase.from("meter_readings").insert({owner_id:workspaceOwnerId,lease_id:l.id,reading_type:get("reading_type"),reading_value:Number(get("reading_value")),reading_date:get("reading_date"),notes:get("notes")||null}); if(error)throw error; say("Meter reading saved.");
       } else if (modal === "deposit") {
         const l=leases.find(v=>v.id===get("lease_id")); if(!l)throw new Error("Choose a lease.");
-        const {error}=await supabase.from("deposit_transactions").insert({owner_id:user.id,lease_id:l.id,tenant_id:l.tenant_id,transaction_type:get("transaction_type"),amount:Number(get("amount")),transaction_date:get("transaction_date"),notes:get("notes")||null}); if(error)throw error; say("Deposit entry recorded.");
+        const {error}=await supabase.from("deposit_transactions").insert({owner_id:workspaceOwnerId,lease_id:l.id,tenant_id:l.tenant_id,transaction_type:get("transaction_type"),amount:Number(get("amount")),transaction_date:get("transaction_date"),notes:get("notes")||null}); if(error)throw error; say("Deposit entry recorded.");
       } else if (modal === "access") {
         const loginId=get("login_id"), password=get("password");
         const response=await fetch("/api/tenant-access",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({tenantId:target?.id,loginId,password})});
@@ -109,7 +119,11 @@ export default function Dashboard({ displayName, email }: { displayName: string;
       } else if (modal === "exit") {
         const {error}=await supabase.rpc("close_lease",{p_lease_id:target?.id,p_exit_date:get("exit_date"),p_notes:get("notes")||null}); if(error)throw error; say("Move-out recorded and unit marked vacant.");
       } else if (modal === "note") {
-        const {error}=await supabase.from("notes").insert({owner_id:user.id,tenant_id:get("tenant_id")||null,property_id:get("property_id")||null,title:get("title"),body:get("body")||null}); if(error)throw error; say("Note saved.");
+        const {error}=await supabase.from("notes").insert({owner_id:workspaceOwnerId,tenant_id:get("tenant_id")||null,property_id:get("property_id")||null,title:get("title"),body:get("body")||null}); if(error)throw error; say("Note saved.");
+      } else if (modal === "admin-invite") {
+        const response=await fetch("/api/workspace-admins",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({email:get("email")})});
+        const result=await response.json(); if(!response.ok)throw new Error(result.error||"Could not create admin invitation.");
+        say("Invitation created. Ask them to sign in with Google using that email.");
       }
       if(modal !== "access") { setModal(null); await refresh(); }
     } catch(e) { say(e instanceof Error ? e.message : "Could not save. Please try again."); }
@@ -122,13 +136,19 @@ export default function Dashboard({ displayName, email }: { displayName: string;
     say("Tenant portal access revoked."); await refresh();
   }
 
+  async function revokeAdmin(member:Row) {
+    const response=await fetch(`/api/workspace-admins/${member.id}/revoke`,{method:"POST"}); const result=await response.json();
+    if(!response.ok) { say(result.error||"Could not revoke admin access."); return; }
+    say("Admin access revoked."); await refresh();
+  }
+
   const title=tabs.find(t=>t.id===tab)?.label || "Overview";
   const filtered=(list:Row[], keys:string[])=>list.filter(row=>keys.some(key=>String(row[key]||"").toLowerCase().includes(search.toLowerCase())));
   return <div className="min-h-screen bg-[#f5f6f2]">
     <aside className={`fixed inset-y-0 left-0 z-30 flex w-[248px] flex-col bg-[#fff] px-4 pb-4 pt-5 shadow-[1px_0_0_#e8ebe5] transition-transform md:translate-x-0 ${menuOpen?"translate-x-0":"-translate-x-full"}`}>
       <div className="flex items-center justify-between px-2"><div className="flex items-center gap-2.5 font-display text-xl font-extrabold tracking-[-.04em]"><span className="grid h-9 w-9 place-items-center rounded-[12px] bg-[#1d684d] text-white"><Building2 size={19}/></span>kiraya<span className="mb-2 h-1.5 w-1.5 rounded-full bg-[#c7da64]"/></div><button className="md:hidden" onClick={()=>setMenuOpen(false)}><X size={18}/></button></div>
       <div className="mt-9 px-3 text-[10px] font-bold uppercase tracking-[.16em] text-[#a0aaa3]">Workspace</div>
-      <nav className="mt-2 space-y-1">{tabs.map(({id,label,icon:Icon})=><button key={id} onClick={()=>{setTab(id);setSearch("");setMenuOpen(false);}} className={`flex w-full items-center gap-3 rounded-[11px] px-3 py-[10px] text-left text-[13px] font-medium transition ${tab===id?"bg-[#eaf2ec] text-[#1d684d]":"text-[#66736b] hover:bg-[#f6f7f4] hover:text-[#23352d]"}`}><Icon size={17} strokeWidth={tab===id?2.2:1.8}/>{label}{id==="requests"&&requests.filter(r=>r.status==="open").length>0&&<span className="ml-auto rounded-full bg-[#f4e9cd] px-2 py-0.5 text-[10px] font-bold text-[#89641e]">{requests.filter(r=>r.status==="open").length}</span>}</button>)}</nav>
+      <nav className="mt-2 space-y-1">{tabs.filter(t=>t.id!=="team"||ownerId===userId).map(({id,label,icon:Icon})=><button key={id} onClick={()=>{setTab(id);setSearch("");setMenuOpen(false);}} className={`flex w-full items-center gap-3 rounded-[11px] px-3 py-[10px] text-left text-[13px] font-medium transition ${tab===id?"bg-[#eaf2ec] text-[#1d684d]":"text-[#66736b] hover:bg-[#f6f7f4] hover:text-[#23352d]"}`}><Icon size={17} strokeWidth={tab===id?2.2:1.8}/>{label}{id==="requests"&&requests.filter(r=>r.status==="open").length>0&&<span className="ml-auto rounded-full bg-[#f4e9cd] px-2 py-0.5 text-[10px] font-bold text-[#89641e]">{requests.filter(r=>r.status==="open").length}</span>}</button>)}</nav>
       <div className="mt-auto rounded-2xl bg-[#f4f6f2] p-4"><div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#e7edcf] text-[#49663b]"><Sparkles size={16}/></div><div className="mt-3 text-[13px] font-bold">Your rentals, in sync</div><p className="mt-1.5 text-[11px] leading-[1.55] text-[#758078]">Share a private tenant portal for rent updates and requests.</p><button onClick={()=>setTab("tenants")} className="mt-3 flex items-center gap-1 text-[11px] font-bold text-[#1d684d]">Set up tenant access <ArrowRight size={12}/></button></div>
       <div className="mt-4 flex items-center gap-3 border-t border-[#edf0eb] px-2 pt-4"><span className="grid h-9 w-9 place-items-center rounded-full bg-[#e9eee8] text-sm font-bold text-[#315944]">{displayName.slice(0,1).toUpperCase()}</span><div className="min-w-0 flex-1"><div className="truncate text-xs font-bold">{displayName}</div><div className="truncate text-[10px] text-[#8a948d]">Landlord account</div></div><button title="Sign out" onClick={signOut} className="text-[#8e9891] hover:text-[#1d684d]"><LogOut size={16}/></button></div>
     </aside>
@@ -139,7 +159,7 @@ export default function Dashboard({ displayName, email }: { displayName: string;
         <div className="flex items-center gap-2 sm:gap-4"><div className="hidden items-center gap-2 rounded-lg border border-[#e7ebe5] bg-white px-3 py-2 text-[11px] text-[#89938c] sm:flex"><CalendarDays size={14}/> {greeting}</div><button title="Help" className="hidden text-[#87928a] hover:text-[#325a45] sm:block"><CircleHelp size={17}/></button><div className="h-5 border-l border-[#e1e6df]"/><button onClick={()=>openModal("property")} className="btn-primary px-3 py-2 text-xs"><Plus size={15}/> <span className="hidden sm:inline">Add property</span><span className="sm:hidden">Add</span></button></div>
       </header>
       <div className="mx-auto max-w-[1440px] px-5 pb-12 pt-7 sm:px-8">
-        <div className="mb-7 flex flex-wrap items-end justify-between gap-4"><div><div className="text-xs font-semibold text-[#1d684d]">{greeting}</div><h1 className="mt-1 font-display text-[27px] font-extrabold tracking-[-.045em]">{tab==="overview"?`Good day, ${firstName}`:title}</h1><p className="mt-1 text-[13px] text-[#89938c]">{tab==="overview"?"Here’s a look at how your rentals are doing.":tab==="tenants"?"Keep every tenancy and access detail in one place.":tab==="leases"?"Track active agreements and monthly rent.":"Manage your rental portfolio with a little more clarity."}</p></div>{tab!=="overview"&&tab!=="exits"&&<button className="btn-primary" onClick={()=>openModal(tab==="properties"?"property":tab==="tenants"?"tenant":tab==="leases"?"lease":tab==="payments"?"payment":tab==="meters"?"meter":tab==="deposits"?"deposit":tab==="notes"?"note":null)}><Plus size={16}/> {tab==="properties"?"Add property":tab==="tenants"?"Add tenant":tab==="leases"?"New lease":tab==="payments"?"Record payment":tab==="meters"?"Add reading":tab==="deposits"?"Add transaction":tab==="notes"?"Add note":""}</button>}</div>
+        <div className="mb-7 flex flex-wrap items-end justify-between gap-4"><div><div className="text-xs font-semibold text-[#1d684d]">{greeting}</div><h1 className="mt-1 font-display text-[27px] font-extrabold tracking-[-.045em]">{tab==="overview"?`Good day, ${firstName}`:title}</h1><p className="mt-1 text-[13px] text-[#89938c]">{tab==="overview"?"Here’s a look at how your rentals are doing.":tab==="tenants"?"Keep every tenancy and access detail in one place.":tab==="leases"?"Track active agreements and monthly rent.":tab==="team"?"Give a trusted family member admin access to this workspace.":"Manage your rental portfolio with a little more clarity."}</p></div>{tab!=="overview"&&tab!=="exits"&&<button className="btn-primary" onClick={()=>openModal(tab==="properties"?"property":tab==="tenants"?"tenant":tab==="leases"?"lease":tab==="payments"?"payment":tab==="meters"?"meter":tab==="deposits"?"deposit":tab==="notes"?"note":tab==="team"?"admin-invite":null)}><Plus size={16}/> {tab==="properties"?"Add property":tab==="tenants"?"Add tenant":tab==="leases"?"New lease":tab==="payments"?"Record payment":tab==="meters"?"Add reading":tab==="deposits"?"Add transaction":tab==="notes"?"Add note":tab==="team"?"Invite admin":""}</button>}</div>
         {busy&&<div className="surface mb-5 flex items-center gap-3 px-5 py-4 text-sm text-[#758078]"><span className="h-4 w-4 animate-spin rounded-full border-2 border-[#d3ddd5] border-t-[#1d684d]"/>Getting your portfolio ready…</div>}
         {tab==="overview"&&<Overview expected={expected} collected={collected} overdue={overdue} props={props} units={units} occupied={occupied} tenants={tenants} activeLeases={activeLeases} payments={payments} charges={charges} requests={requests} onAdd={()=>openModal("property")} onTab={setTab} />}
         {tab==="properties"&&<Properties properties={props} units={units} leases={leases} onAdd={()=>openModal("property")} />}
@@ -151,6 +171,7 @@ export default function Dashboard({ displayName, email }: { displayName: string;
         {tab==="deposits"&&<Deposits records={rows.deposit_transactions||[]} tenants={tenants} onAdd={()=>openModal("deposit")} />}
         {tab==="exits"&&<Exits exits={rows.tenant_exits||[]} leases={leases} tenants={tenants} properties={props} units={units}/>}
         {tab==="notes"&&<Notes notes={rows.notes||[]} tenants={tenants} properties={props} onAdd={()=>openModal("note")}/>}
+        {tab==="team"&&ownerId===userId&&<TeamAccess admins={rows.workspace_admins||[]} onRevoke={revokeAdmin}/>}
       </div>
     </main>
     {modal&&<Modal title={modalTitle(modal,target)} onClose={()=>{setModal(null);setCredentials(null);}}>{credentials?<div className="space-y-4"><div className="rounded-xl bg-[#eff5eb] p-4 text-sm text-[#3d6545]">Share these details with your tenant now. The password will not be shown again.</div><Credential label="Login ID" value={credentials.loginId}/><Credential label="Temporary password" value={credentials.password}/><button className="btn-primary w-full" onClick={()=>{navigator.clipboard?.writeText(`Login ID: ${credentials.loginId}\nPassword: ${credentials.password}`);say("Credentials copied.");}}>Copy login details</button></div>:<EntryForm modal={modal} target={target} tenants={tenants} properties={props} units={units} leases={leases} access={accessLinks} saving={saving} onSave={save}/>}</Modal>}
@@ -192,6 +213,8 @@ function Deposits({records,tenants,onAdd}:{records:Row[];tenants:Row[];onAdd:()=
 function Exits({exits,leases,tenants,properties,units}:{exits:Row[];leases:Row[];tenants:Row[];properties:Row[];units:Row[]}){return <div className="space-y-3">{exits.map(e=>{const l=leases.find(x=>x.id===e.lease_id),p=properties.find(x=>x.id===l?.property_id),u=units.find(x=>x.id===l?.unit_id);return <article key={e.id} className="surface flex flex-wrap items-center gap-4 p-5"><span className="grid h-10 w-10 place-items-center rounded-xl bg-[#f2f4f1] text-[#78847c]"><LogOut size={17}/></span><div className="flex-1"><div className="text-sm font-bold">{tenantName(tenants,e.tenant_id)} · {p?.name||"Property"} / {u?.label||"Unit"}</div><div className="mt-1 text-xs text-[#89938c]">Moved out {shortDate(e.exit_date)}{e.notes?` · ${e.notes}`:""}</div></div><span className="rounded-full bg-[#f2f4f1] px-2.5 py-1 text-[10px] font-bold text-[#78847c]">Unit vacant</span></article>})}{exits.length===0&&<Empty label="Recorded tenant move-outs will appear here" action="" onClick={()=>{}}/>}</div>;}
 function Notes({notes,tenants,properties,onAdd}:{notes:Row[];tenants:Row[];properties:Row[];onAdd:()=>void}){return <div className="grid gap-3 md:grid-cols-2">{notes.map(n=><article key={n.id} className="surface p-5"><div className="flex items-start gap-3"><StickyNote className="mt-0.5 text-[#538168]" size={17}/><div className="flex-1"><div className="text-sm font-bold">{n.title}</div><div className="mt-2 whitespace-pre-wrap text-xs leading-5 text-[#748078]">{n.body||"No details"}</div><div className="mt-3 text-[10px] text-[#98a199]">{n.tenant_id?tenantName(tenants,n.tenant_id):"General"}{n.property_id?` · ${properties.find(p=>p.id===n.property_id)?.name||"Property"}`:""} · {shortDate(n.created_at?.slice(0,10))}</div></div></div></article>)}{notes.length===0&&<div className="surface md:col-span-2"><Empty label="Keep private reminders and notes for your portfolio" action="Add a note" onClick={onAdd}/></div>}</div>;}
 
+function TeamAccess({admins,onRevoke}:{admins:Row[];onRevoke:(member:Row)=>void}){return <><div className="surface mb-4 p-5"><div className="text-sm font-bold">Admins can manage this entire rental workspace</div><p className="mt-1 text-xs leading-5 text-[#78857c]">They can see and update every property, tenant, lease, rent charge, payment, and request. Only you can invite or revoke admins. After creating an invite, share the <a className="font-semibold text-[#1d684d] underline" href="/login">Kiraya sign-in page</a> with them.</p></div><div className="space-y-3">{admins.map(a=><article key={a.id} className="surface flex flex-wrap items-center gap-4 p-5"><span className="grid h-10 w-10 place-items-center rounded-full bg-[#edf2e9] text-[#3b7550]"><Users size={17}/></span><div className="min-w-[180px] flex-1"><div className="text-sm font-bold">{a.email}</div><div className="mt-1 text-[10px] text-[#89938c]">{a.status==="active"?`Admin since ${shortDate(a.accepted_at?.slice(0,10))}`:a.status==="pending"?"Invitation pending · sign in with Google using this email":"Access revoked"}</div></div><span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${a.status==="active"?"bg-[#eaf4ec] text-[#36764e]":a.status==="pending"?"bg-[#fbf1df] text-[#9a743a]":"bg-[#f2f4f1] text-[#78847c]"}`}>{a.status}</span>{a.status!=="revoked"&&<button onClick={()=>onRevoke(a)} className="btn-light text-xs">Revoke access</button>}</article>)}{admins.length===0&&<div className="surface"><Empty label="No other admins have been invited" action="" onClick={()=>{}}/></div>}</div></>;}
+
 function RecordTable({title,rows,empty,onAdd}:{title:string;rows:{a:string;b:string;c:string;d:string}[];empty:string;onAdd:()=>void}) {return <div className="surface overflow-hidden"><div className="flex items-center justify-between px-5 py-4"><div className="font-display text-sm font-extrabold">{title}</div><button className="btn-light" onClick={onAdd}><Plus size={14}/> Add entry</button></div>{rows.length?<div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left"><thead className="border-y border-[#eff1ed] bg-[#fafbf9] text-[10px] uppercase text-[#99a29b]"><tr><th className="px-6 py-3">Type</th><th className="px-4 py-3">Tenant / lease</th><th className="px-4 py-3">Date</th><th className="px-6 py-3 text-right">Amount / reading</th></tr></thead><tbody>{rows.map((r,i)=><tr key={i} className="border-b border-[#f1f2ef] last:border-0"><td className="px-6 py-4 text-xs font-semibold">{r.a}</td><td className="px-4 py-4 text-xs text-[#78857c]">{r.b}</td><td className="px-4 py-4 text-xs text-[#78857c]">{r.c}</td><td className="px-6 py-4 text-right text-xs font-bold">{r.d}</td></tr>)}</tbody></table></div>:<Empty label={empty} action="" onClick={()=>{}}/>}</div>; }
 
 function EntryForm({modal,target,tenants,properties,units,leases,access,saving,onSave}:{modal:NonNullable<DashboardModal>;target:Row|null;tenants:Row[];properties:Row[];units:Row[];leases:Row[];access:Row[];saving:boolean;onSave:(data:FormData)=>Promise<void>}) {const active=leases.filter(l=>l.status==="active");const currentMonth=new Date().toISOString().slice(0,7);const [loginId,setLoginId]=useState(target?`${target.name.toLowerCase().replace(/[^a-z0-9]+/g,".").replace(/^\.|\.$/g,"").slice(0,16)}.${Math.random().toString(36).slice(2,6)}`:"");const [password,setPassword]=useState(()=>Math.random().toString(36).slice(2,7).toUpperCase()+"!"+Math.random().toString(36).slice(2,8)+"7");
@@ -206,13 +229,14 @@ function EntryForm({modal,target,tenants,properties,units,leases,access,saving,o
     {modal==="meter"&&<><div><label className="label">Lease</label><select className="field" name="lease_id" required><option value="">Choose a lease</option>{leaseOptions}</select></div><div className="grid grid-cols-2 gap-3"><div><label className="label">Meter</label><select name="reading_type" className="field"><option>Electricity</option><option>Water</option><option>Gas</option></select></div>{field("Reading","reading_value","number",true,"e.g. 12680")}</div>{field("Reading date","reading_date","date")}{field("Notes","notes","text",false,"")}</>}
     {modal==="deposit"&&<><div><label className="label">Lease</label><select className="field" name="lease_id" required><option value="">Choose a lease</option>{leaseOptions}</select></div><div className="grid grid-cols-2 gap-3"><div><label className="label">Entry type</label><select className="field" name="transaction_type"><option value="received">Received</option><option value="refund">Refund</option><option value="deduction">Deduction</option></select></div>{field("Amount (₹)","amount","number",true,"25000")}</div>{field("Date","transaction_date","date")}{field("Notes","notes","text",false,"")}</>}
     {modal==="exit"&&<>{field("Move-out date","exit_date","date")}{field("Move-out notes","notes","text",false,"Condition, keys, deposit follow-up")}</>}
+    {modal==="admin-invite"&&<><div className="rounded-xl bg-[#f3f6f0] p-3.5 text-xs leading-5 text-[#6e7c70]">Invite a trusted family member. They’ll use their own account and Google sign-in with this email. Once they sign in, they can manage your full workspace.</div>{field("Their email address","email","email",true,"name@gmail.com")}<p className="text-[11px] leading-5 text-[#89938c]">After creating the invite, share the Kiraya login link with them. The email must match exactly.</p></>}
     {modal==="note"&&<>{field("Title","title","text",true,"Follow up with tenant")}{field("Details","body","text",false,"Private landlord note") }<div><label className="label">Related tenant (optional)</label><select className="field" name="tenant_id"><option value="">None</option>{tenants.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></div><div><label className="label">Related property (optional)</label><select className="field" name="property_id"><option value="">None</option>{properties.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></div></>}
     {modal==="access"&&<>{access.some(a=>a.tenant_id===target?.id&&a.active)&&<div className="rounded-xl bg-[#fbf0dd] p-3 text-xs text-[#846727]">This tenant already has active portal access.</div>}<div className="rounded-xl bg-[#f3f6f0] p-3.5 text-xs leading-5 text-[#6e7c70]">Create private login credentials for <strong className="text-[#33473a]">{target?.name}</strong>. They will only see their own lease and rent information.</div><div><label className="label">Login ID</label><input className="field" name="login_id" value={loginId} onChange={e=>setLoginId(e.target.value)} minLength={3} maxLength={31} required pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,30}"/></div><div><label className="label">Temporary password</label><input className="field" name="password" type="text" value={password} onChange={e=>setPassword(e.target.value)} minLength={10} required/></div><p className="text-[11px] leading-5 text-[#89938c]">Copy or write these details down before sharing them securely. They are shown once after account creation.</p></>}
-    <button disabled={saving||(modal==="access"&&access.some(a=>a.tenant_id===target?.id&&a.active))} className="btn-primary w-full py-3 disabled:opacity-60">{saving?"Saving…":modal==="access"?"Create tenant access":"Save changes"}<ArrowRight size={15}/></button>
+    <button disabled={saving||(modal==="access"&&access.some(a=>a.tenant_id===target?.id&&a.active))} className="btn-primary w-full py-3 disabled:opacity-60">{saving?"Saving…":modal==="access"?"Create tenant access":modal==="admin-invite"?"Create invitation":"Save changes"}<ArrowRight size={15}/></button>
   </form>;
 }
-type DashboardModal="property"|"tenant"|"lease"|"charge"|"payment"|"meter"|"deposit"|"access"|"exit"|"note";
-function modalTitle(modal:DashboardModal,row:Row|null){return modal==="property"?"Add a property":modal==="tenant"?"Add a tenant":modal==="lease"?"Create a lease":modal==="charge"?`Add rent charge${row?"":""}`:modal==="payment"?"Record a payment":modal==="meter"?"Add meter reading":modal==="deposit"?"Record deposit activity":modal==="exit"?`Record move-out · ${row?.tenant_id?"Tenant":"Lease"}`:modal==="note"?"Add a private note":`Portal access · ${row?.name||"Tenant"}`;}
+type DashboardModal="property"|"tenant"|"lease"|"charge"|"payment"|"meter"|"deposit"|"access"|"exit"|"note"|"admin-invite";
+function modalTitle(modal:DashboardModal,row:Row|null){return modal==="property"?"Add a property":modal==="tenant"?"Add a tenant":modal==="lease"?"Create a lease":modal==="charge"?`Add rent charge${row?"":""}`:modal==="payment"?"Record a payment":modal==="meter"?"Add meter reading":modal==="deposit"?"Record deposit activity":modal==="exit"?`Record move-out · ${row?.tenant_id?"Tenant":"Lease"}`:modal==="note"?"Add a private note":modal==="admin-invite"?"Invite a workspace admin":`Portal access · ${row?.name||"Tenant"}`;}
 function tenantName(tenants:Row[],id:string|undefined){return tenants.find(t=>t.id===id)?.name||"Tenant";}
 function Metric({label,value}:{label:string;value:string|number}){return <div className="px-3 first:pl-0 last:pr-0"><div className="text-[10px] text-[#929b94]">{label}</div><div className="mt-1 text-sm font-bold">{value}</div></div>;}
 function Empty({label,action,onClick}:{label:string;action:string;onClick:()=>void}){return <div className="flex flex-col items-center justify-center px-6 py-12 text-center"><span className="grid h-12 w-12 place-items-center rounded-2xl bg-[#f1f4ee] text-[#5e8067]"><Building2 size={21}/></span><p className="mt-3 text-xs text-[#89938c]">{label}</p>{action&&<button className="mt-3 text-xs font-bold text-[#1d684d]" onClick={onClick}>{action} <ArrowRight size={12} className="ml-1 inline"/></button>}</div>;}

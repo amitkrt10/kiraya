@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowRight, Building2, Eye, EyeOff, KeyRound, LockKeyhole, Mail, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
@@ -11,6 +11,22 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("error") === "oauth") {
+      setMessage("Google sign-in could not finish. Check the Supabase Google provider settings and try again.");
+    }
+  }, []);
+
+  async function signInWithGoogle() {
+    setBusy(true); setMessage("");
+    const supabase = createClient();
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: `${window.location.origin}/auth/callback` },
+    });
+    if (error) { setMessage(error.message); setBusy(false); }
+  }
 
   async function submit(formData: FormData) {
     setBusy(true); setMessage("");
@@ -23,11 +39,18 @@ export default function LoginPage() {
         const name = String(formData.get("name") || "").trim();
         const { error } = await supabase.auth.signUp({ email, password, options: { data: { display_name: name } } });
         if (error) throw error;
-        setMessage("Check your email to confirm your landlord account, then sign in.");
+        setMessage("Confirmation email requested. Check Spam; if it never arrives, use Google sign-in or ask the project owner to configure custom SMTP.");
       } else {
         const email = role === "tenant" ? `${rawLogin.toLowerCase()}@tenant.kiraya.app` : rawLogin.toLowerCase();
         const { error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) throw error;
+        if (role === "landlord") {
+          const inviteResponse = await fetch("/api/workspace-admins/accept", { method: "POST" });
+          if (!inviteResponse.ok) {
+            const result = await inviteResponse.json().catch(() => ({}));
+            throw new Error(result.error || "Could not accept the workspace invitation.");
+          }
+        }
         window.location.assign("/");
       }
     } catch (e) { setMessage(e instanceof Error ? e.message : "Something went wrong. Please try again."); }
@@ -62,9 +85,14 @@ export default function LoginPage() {
           {mode === "signup" && <div><label className="label">Your name</label><div className="relative"><input className="field pl-10" name="name" placeholder="Amit Kumar" required/><span className="absolute left-3.5 top-3 text-[#a1aaa3]"><Building2 size={16}/></span></div></div>}
           <div><label className="label">{role === "tenant" && mode === "login" ? "Login ID from your landlord" : "Email address"}</label><div className="relative"><input className="field pl-10" name={role === "tenant" && mode === "login" ? "login" : "email"} type={role === "tenant" && mode === "login" ? "text" : "email"} placeholder={role === "tenant" && mode === "login" ? "e.g. neha.4f2a" : "you@example.com"} required/><span className="absolute left-3.5 top-3 text-[#a1aaa3]">{role === "tenant" && mode === "login" ? <KeyRound size={16}/> : <Mail size={16}/>}</span></div></div>
           <div><label className="label">Password</label><div className="relative"><input className="field pl-10 pr-11" name="password" type={showPassword ? "text" : "password"} placeholder="Enter your password" minLength={8} required/><span className="absolute left-3.5 top-3 text-[#a1aaa3]"><LockKeyhole size={16}/></span><button type="button" className="absolute right-3.5 top-3 text-[#9ca69e]" onClick={()=>setShowPassword(!showPassword)}>{showPassword?<EyeOff size={16}/>:<Eye size={16}/>}</button></div></div>
-          {message && <div className={`rounded-xl px-3.5 py-3 text-sm ${message.includes("Check your email") ? "bg-[#eff6eb] text-[#35633f]" : "bg-[#fff0ee] text-[#a54a3c]"}`}>{message}</div>}
+          {message && <div className={`rounded-xl px-3.5 py-3 text-sm ${message.includes("Confirmation email requested") ? "bg-[#eff6eb] text-[#35633f]" : "bg-[#fff0ee] text-[#a54a3c]"}`}>{message}</div>}
           <button disabled={busy} className="btn-primary mt-2 w-full py-3.5 disabled:opacity-60">{busy ? "Please wait…" : mode === "signup" ? "Create landlord account" : "Sign in"}<ArrowRight size={16}/></button>
         </form>
+        {role === "landlord" && <>
+          <div className="my-5 flex items-center gap-3 text-[10px] font-semibold uppercase tracking-[.12em] text-[#a0aaa3]"><span className="h-px flex-1 bg-[#e5e9e2]"/>or continue with<span className="h-px flex-1 bg-[#e5e9e2]"/></div>
+          <button type="button" disabled={busy} onClick={()=>void signInWithGoogle()} className="flex w-full items-center justify-center gap-3 rounded-xl border border-[#e1e7e0] bg-white py-3 text-sm font-semibold text-[#34433a] transition hover:bg-[#f9faf8] disabled:opacity-60"><span className="font-bold text-base">G</span>Continue with Google</button>
+          {mode === "signup" && <p className="mt-2 text-center text-[11px] text-[#89938c]">Google will confirm your email when you sign in.</p>}
+        </>}
         <div className="mt-7 text-center text-sm text-[#79837e]">{mode === "signup" ? "Already have an account?" : role === "landlord" ? "New to Kiraya?" : "Access is provided by your landlord."} {role === "landlord" && <button className="font-bold text-[#1d684d] hover:underline" onClick={()=>{setMode(mode === "signup" ? "login" : "signup");setMessage("");}}>{mode === "signup" ? "Sign in" : "Create an account"}</button>}</div>
         <p className="mt-14 text-center text-[11px] leading-5 text-[#9ca49e]">Your rental information stays private and accessible only to the people you authorize.</p>
       </div>

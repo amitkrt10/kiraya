@@ -18,7 +18,7 @@ export async function POST(request: Request) {
   }
 
   const admin = createAdminClient();
-  const { data: tenant } = await supabase.from("tenants").select("id").eq("id", tenantId).maybeSingle();
+  const { data: tenant } = await supabase.from("tenants").select("id,owner_id").eq("id", tenantId).maybeSingle();
   if (!tenant) return NextResponse.json({ error: "Tenant not found" }, { status: 404 });
   const { data: prior } = await admin.from("tenant_access").select("id,user_id,active").eq("tenant_id", tenantId).maybeSingle();
   if (prior?.active) return NextResponse.json({ error: "This tenant already has active portal access." }, { status: 409 });
@@ -40,7 +40,7 @@ export async function POST(request: Request) {
   if (createError || !created.user) return NextResponse.json({ error: createError?.message || "Could not create tenant account" }, { status: 400 });
 
   const { error: profileError } = await admin.from("profiles").update({ role: "tenant" }).eq("id", created.user.id);
-  const { error: accessError } = await admin.from("tenant_access").insert({ user_id: created.user.id, owner_id: user.id, tenant_id: tenantId, login_id: loginId });
+  const { error: accessError } = await admin.from("tenant_access").insert({ user_id: created.user.id, owner_id: tenant.owner_id, tenant_id: tenantId, login_id: loginId });
   if (profileError || accessError) {
     await admin.auth.admin.deleteUser(created.user.id);
     return NextResponse.json({ error: accessError?.message || profileError?.message || "Could not link tenant account" }, { status: 400 });

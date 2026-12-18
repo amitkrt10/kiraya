@@ -8,7 +8,7 @@ export async function POST(_request: Request, context: { params: Promise<{ id: s
   if (!user) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
   const { id } = await context.params;
   const admin = createAdminClient();
-  const { data: link } = await admin.from("tenant_access").select("id,user_id,owner_id").eq("id", id).eq("owner_id", user.id).maybeSingle();
+  const { data: link } = await supabase.from("tenant_access").select("id,user_id,owner_id").eq("id", id).maybeSingle();
   if (!link) return NextResponse.json({ error: "Access record not found" }, { status: 404 });
   const { error } = await admin.from("tenant_access").update({ active: false, revoked_at: new Date().toISOString() }).eq("id", id);
   if (error) return NextResponse.json({ error: error.message }, { status: 400 });
