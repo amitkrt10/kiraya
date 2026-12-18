@@ -1,0 +1,19 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { --ink: #182421; --muted: #79837e; --paper: #f5f6f2; --line: #e8ebe5; --green: #1d684d; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font-family: 'DM Sans', 'Avenir Next', sans-serif; }
+button, input, select, textarea { font: inherit; }
+button { cursor: pointer; }
+.font-display { font-family: 'Manrope', 'Avenir Next', sans-serif; }
+.surface { background: #fff; border: 1px solid var(--line); border-radius: 18px; }
+.field { width: 100%; border: 1px solid #e1e6df; border-radius: 10px; background: #fff; padding: 11px 13px; color: var(--ink); outline: none; }
+.field:focus { border-color: #2f8766; box-shadow: 0 0 0 3px #2f876615; }
+.label { display:block; margin: 0 0 7px; color:#697670; font-size:12px; font-weight:600; }
+.btn-primary { display:inline-flex; align-items:center; justify-content:center; gap:8px; background:#1d684d; color:white; border:0; border-radius:10px; padding:10px 15px; font-size:13px; font-weight:700; transition:background .15s; }
+.btn-primary:hover { background:#15563e; }
+.btn-light { display:inline-flex; align-items:center; justify-content:center; gap:8px; background:#f4f6f2; color:#3d4a44; border:1px solid #e7ebe4; border-radius:10px; padding:9px 13px; font-size:13px; font-weight:600; }
+.scrollbar-hide::-webkit-scrollbar { display:none; }
+@tailwind utilities;
