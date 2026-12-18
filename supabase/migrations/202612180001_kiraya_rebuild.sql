@@ -104,7 +104,8 @@ create table kiraya.leases (
   created_at timestamptz not null default now(),
   foreign key (property_id, owner_id) references kiraya.properties(id, owner_id) on delete cascade,
   foreign key (unit_id, owner_id) references kiraya.units(id, owner_id) on delete cascade,
-  foreign key (tenant_id, owner_id) references kiraya.tenants(id, owner_id) on delete cascade
+  foreign key (tenant_id, owner_id) references kiraya.tenants(id, owner_id) on delete cascade,
+  unique (id, tenant_id, owner_id)
 );
 create unique index one_active_lease_per_unit on kiraya.leases(unit_id) where status = 'active';
 
@@ -182,11 +183,25 @@ create table kiraya.notes (
   created_at timestamptz not null default now()
 );
 
+create table kiraya.tenant_exits (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references auth.users(id) on delete cascade,
+  tenant_id uuid not null,
+  lease_id uuid not null,
+  exit_date date not null,
+  notes text,
+  created_at timestamptz not null default now(),
+  unique (lease_id),
+  foreign key (tenant_id, owner_id) references kiraya.tenants(id, owner_id) on delete cascade,
+  foreign key (lease_id, tenant_id, owner_id) references kiraya.leases(id, tenant_id, owner_id) on delete cascade
+);
+
 create index units_property_id_idx on kiraya.units(property_id);
 create index leases_owner_status_idx on kiraya.leases(owner_id, status);
 create index charges_tenant_due_idx on kiraya.rent_charges(tenant_id, due_date);
 create index payments_tenant_date_idx on kiraya.payments(tenant_id, paid_on desc);
 create index maintenance_owner_status_idx on kiraya.maintenance_requests(owner_id, status);
+create index tenant_exits_owner_exit_date_idx on kiraya.tenant_exits(owner_id, exit_date);
 
 create function kiraya.set_updated_at()
 returns trigger language plpgsql set search_path = '' as $$
@@ -207,6 +222,7 @@ alter table kiraya.meter_readings enable row level security;
 alter table kiraya.maintenance_requests enable row level security;
 alter table kiraya.deposit_transactions enable row level security;
 alter table kiraya.notes enable row level security;
+alter table kiraya.tenant_exits enable row level security;
 
 create policy profile_read_self on kiraya.profiles for select to authenticated using (id = (select auth.uid()));
 create policy property_owner_all on kiraya.properties for all to authenticated using (owner_id = (select auth.uid()) and kiraya.is_landlord()) with check (owner_id = (select auth.uid()) and kiraya.is_landlord());
@@ -254,6 +270,7 @@ create policy deposit_tenant_read on kiraya.deposit_transactions for select to a
   select ta.tenant_id from kiraya.tenant_access ta where ta.user_id = (select auth.uid()) and ta.active
 ));
 create policy note_owner_all on kiraya.notes for all to authenticated using (owner_id = (select auth.uid()) and kiraya.is_landlord()) with check (owner_id = (select auth.uid()) and kiraya.is_landlord());
+create policy tenant_exit_owner_all on kiraya.tenant_exits for all to authenticated using (owner_id = (select auth.uid()) and kiraya.is_landlord()) with check (owner_id = (select auth.uid()) and kiraya.is_landlord());
 
 -- The portal can read its own active access link. Only the server's service key can issue or revoke links.
 revoke all on kiraya.tenant_access from anon, authenticated;
@@ -261,6 +278,7 @@ grant select on kiraya.tenant_access to authenticated;
 grant select on kiraya.profiles, kiraya.properties, kiraya.units, kiraya.tenants,
   kiraya.leases, kiraya.rent_charges, kiraya.payments, kiraya.meter_readings,
   kiraya.maintenance_requests, kiraya.deposit_transactions, kiraya.notes to authenticated;
+grant select, insert, update, delete on kiraya.tenant_exits to authenticated;
 grant insert, update, delete on kiraya.properties, kiraya.units, kiraya.tenants,
   kiraya.leases, kiraya.rent_charges, kiraya.payments, kiraya.meter_readings,
   kiraya.maintenance_requests, kiraya.deposit_transactions, kiraya.notes to authenticated;
