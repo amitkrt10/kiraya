@@ -19,8 +19,8 @@ For lease-related rows, use a `lease_key` from `leases.csv`. The tenant key must
 ## Allowed values and defaults
 
 - `property_type`: any descriptive text (for example `Apartment`, `House`, `Commercial`).
-- `bedrooms`: whole number, zero or greater. Unit `status`: `vacant`, `occupied`, or `maintenance` (default `vacant`).
-- `billing_day`: whole number from 1 to 28 (default `1`). Lease `status`: `active`, `ended`, or `draft` (default `active`). A unit can have only one active lease.
+- `unit_type`: examples include `1BHK`, `2BHK`, `Office`, `Warehouse`, and `Godown` (default `1BHK`). `electricity_rate` is ₹ per unit and `monthly_maintenance` is the fixed monthly amount. `bedrooms`: whole number, zero or greater. Unit `status`: `vacant`, `occupied`, or `maintenance` (default `vacant`).
+- `deposit_months`: negotiated deposit of 1 to 3 months. Monthly bills are generated after meter readings and are due on the 6th. Lease `status`: `active`, `ended`, or `draft` (default `active`). A unit can have only one active lease.
 - `rent_charges.csv`: `label` defaults to `Rent`; `paid_amount` defaults to `0`; status is `due`, `paid`, or `void` (default `due`).
 - `payments.csv`: `paid_on` defaults to today; `method` defaults to `Bank transfer`; amount must be greater than zero.
 - `meter_readings.csv`: `reading_type` defaults to `Electricity`; `reading_date` defaults to today.
