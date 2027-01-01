@@ -13,11 +13,13 @@ export function DueBreakdown({tenant,unit,property,lease,charges,readings,onClos
   const [message,setMessage]=useState("");
   const unpaid=charges.filter(c=>c.status==="due"&&dueBalance(c)>0);
   const period=unpaid.map(c=>String(c.period_start).slice(0,7)).sort().at(-1)||"";
-  const current=unpaid.filter(c=>String(c.period_start).slice(0,7)===period);
+  const current=charges.filter(c=>["due","paid"].includes(c.status)&&String(c.period_start).slice(0,7)===period&&(dueBalance(c)>0||Number(c.credit_applied||0)>0));
   const previous=unpaid.filter(c=>String(c.period_start).slice(0,7)<period).reduce((sum,c)=>sum+dueBalance(c),0);
   const grouped=new Map<string,number>();
-  for(const c of current){const label=String(c.label||"Charge");grouped.set(label,(grouped.get(label)||0)+dueBalance(c));}
+  for(const c of current){const label=String(c.label||"Charge");grouped.set(label,(grouped.get(label)||0)+dueBalance(c)+Number(c.credit_applied||0));}
   const lines=[...grouped.entries()].sort((a,b)=>["Rent","Electricity","Maintenance"].indexOf(a[0])-["Rent","Electricity","Maintenance"].indexOf(b[0]));
+  const credit=current.reduce((sum,c)=>sum+Number(c.credit_applied||0),0);
+  if(credit>0)lines.push(["Advance credit",-credit]);
   if(previous>0)lines.push(["Previous due",previous]);
   const total=unpaid.reduce((sum,c)=>sum+dueBalance(c),0);
   const meter=readings.find(r=>r.lease_id===lease.id&&r.reading_type==="Electricity"&&!r.is_move_in&&String(r.billing_period).slice(0,7)===period);
@@ -25,7 +27,7 @@ export function DueBreakdown({tenant,unit,property,lease,charges,readings,onClos
   const currentReading=meter?Number(meter.reading_value):null, previousReading=prior?Number(prior.reading_value):null;
   const usage=currentReading!==null&&previousReading!==null?currentReading-previousReading:null;
   const meterLines:[string,string][]=[["Current reading",numberText(currentReading)],["Previous reading",numberText(previousReading)],["Units consumed",numberText(usage)]];
-  const dueDate=current.map(c=>String(c.due_date||"")).filter(Boolean).sort()[0];
+  const dueDate=unpaid.map(c=>String(c.due_date||"")).filter(Boolean).sort()[0];
   const periodLabel=period.replace("-","/");
   useEffect(()=>{const onKey=(e:KeyboardEvent)=>{if(e.key==="Escape")onClose();};window.addEventListener("keydown",onKey);return ()=>window.removeEventListener("keydown",onKey);},[onClose]);
 
