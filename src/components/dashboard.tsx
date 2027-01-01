@@ -29,7 +29,7 @@ export default function Dashboard({ displayName, email }: { displayName: string;
   const [rows, setRows] = useState<Record<string, Row[]>>({});
   const [modal, setModal] = useState<DashboardModal|null>(null);
   const [target, setTarget] = useState<Row|null>(null);
-  const [viewSettlement, setViewSettlement] = useState<{data:Row;label:string}|null>(null);
+  const [viewSettlement, setViewSettlement] = useState<{record:Row;label:string}|null>(null);
   const [toast, setToast] = useState("");
   const [search, setSearch] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -168,6 +168,33 @@ export default function Dashboard({ displayName, email }: { displayName: string;
     finally { setSaving(false); }
   }
 
+  async function editSettlement(record:Row) {
+    if(record.state==="closed"){
+      if(!window.confirm("Reopen this lease and reverse its settlement before editing?"))return;
+      const {error}=await supabase.rpc("reopen_exit_settlement",{p_id:record.id,p_delete:false});
+      if(error){say(error.message);return;}
+      await refresh();record={...record,state:"draft"};
+    }
+    setViewSettlement(null);openModal("exit",record);
+  }
+  async function deleteSettlement(record:Row) {
+    if(record.state==="closed"){
+      if(!window.confirm("Delete this settlement and reverse its charges and deposit adjustments? The lease will reopen."))return;
+      const {error}=await supabase.rpc("reopen_exit_settlement",{p_id:record.id,p_delete:true});
+      if(error){say(error.message);return;}
+      setViewSettlement(null);await refresh();say("Settlement deleted and lease reopened.");return;
+    }
+    if(!window.confirm("Delete this draft settlement?"))return;
+    const {data,error}=await supabase.from("tenant_exits").delete().eq("id",record.id).eq("state","draft").select("id");
+    if(error||!data?.length){say(error?.message||"Draft could not be deleted.");return;}
+    setViewSettlement(null);await refresh();say("Draft settlement deleted.");
+  }
+  async function closeSettlement(record:Row) {
+    if(!window.confirm("Close this lease and apply the settlement to its balances?"))return;
+    const {data,error}=await supabase.rpc("close_saved_exit_settlement",{p_id:record.id});
+    if(error){say(error.message);return;}
+    setViewSettlement(null);await refresh();say("Lease closed and settlement applied.");
+  }
   async function revoke(access:Row) {
     const response=await fetch(`/api/tenant-access/${access.id}/revoke`,{method:"POST"}); const result=await response.json();
     if(!response.ok) { say(result.error||"Could not revoke access."); return; }
@@ -224,14 +251,18 @@ export default function Dashboard({ displayName, email }: { displayName: string;
         {tab==="requests"&&<Requests requests={requests} tenants={tenants} onRefresh={refresh} say={say} />}
         {tab==="meters"&&<MonthlyBilling readings={rows.meter_readings||[]} leases={leases} units={units} tenants={tenants} properties={props} charges={charges} ownerId={ownerId} refresh={refresh} say={say} />}
         {tab==="deposits"&&<Deposits records={rows.deposit_transactions||[]} leases={leases} tenants={tenants} units={units} properties={props} onAdd={l=>openModal("deposit",l||null)} onEdit={r=>openModal("deposit-edit",r)} />}
-        {tab==="exits"&&<Exits exits={rows.tenant_exits||[]} leases={leases} tenants={tenants} properties={props} units={units} charges={charges} onPayment={l=>openModal("payment",l)} onCalculate={()=>openModal("exit")} onView={(l,e)=>setViewSettlement({data:e.settlement,label:[tenantName(tenants,l.tenant_id),props.find(p=>p.id===l.property_id)?.name||"Property",units.find(u=>u.id===l.unit_id)?.label||"Unit"].join(" · ")})}/>}
+    {tab==="exits"&&<Exits exits={rows.tenant_exits||[]} leases={leases} tenants={tenants} properties={props} units={units} charges={charges} onPayment={l=>openModal("payment",l)} onCalculate={()=>openModal("exit")} onEdit={e=>void editSettlement(e)} onDelete={e=>void deleteSettlement(e)} onCloseLease={e=>void closeSettlement(e)} onView={(l,e)=>setViewSettlement({record:e,label:[tenantName(tenants,l.tenant_id),props.find(p=>p.id===l.property_id)?.name||"Property",units.find(u=>u.id===l.unit_id)?.label||"Unit"].join(" · ")})}/>}
         {tab==="notes"&&<Notes notes={rows.notes||[]} tenants={tenants} properties={props} onAdd={()=>openModal("note")}/>}
         {tab==="team"&&ownerId===userId&&<TeamAccess admins={rows.workspace_admins||[]} onRevoke={revokeAdmin}/>}
       </div>
     </main>
     {modal&&modal!=="exit"&&<Modal title={modalTitle(modal,target)} onClose={()=>{setModal(null);setCredentials(null);}}>{credentials?<div className="space-y-4"><div className="rounded-xl bg-[#eff5eb] p-4 text-sm text-[#3d6545]">Share these details with your tenant now. The password will not be shown again.</div><Credential label="Login ID" value={credentials.loginId}/><Credential label="Temporary password" value={credentials.password}/><button className="btn-primary w-full" onClick={()=>{navigator.clipboard?.writeText(`Login ID: ${credentials.loginId}\nPassword: ${credentials.password}`);say("Credentials copied.");}}>Copy login details</button></div>:<EntryForm key={`${modal}-${target?.id||"new"}`} modal={modal} target={target} tenants={tenants} properties={props} units={units} leases={leases} charges={charges} access={accessLinks} saving={saving} onSave={save}/>}</Modal>}
-    {modal==="exit"&&<ExitCalculator leases={leases} tenants={tenants} units={units} properties={props} readings={rows.meter_readings||[]} charges={charges} payments={payments} deposits={rows.deposit_transactions||[]} initialLease={target?.id} onClose={()=>setModal(null)} onSaved={async()=>{await refresh();say("Move-out settlement saved.");}}/>}
-    {viewSettlement&&<SettlementBreakdown settlement={viewSettlement.data} label={viewSettlement.label} onClose={()=>setViewSettlement(null)}/>}
+    {modal==="exit"&&<ExitCalculator leases={leases} tenants={tenants} units={units} properties={props} readings={rows.meter_readings||[]} charges={charges} payments={payments} deposits={rows.deposit_transactions||[]} initialLease={target?.state==="draft"?target.lease_id:target?.id} draft={target?.state==="draft"?target:null} onClose={()=>setModal(null)} onSaved={async()=>{setModal(null);await refresh();say("Settlement saved as a draft.");}}/>}
+    {viewSettlement&&<SettlementBreakdown settlement={viewSettlement.record.settlement} label={viewSettlement.label} onClose={()=>setViewSettlement(null)} actions={viewSettlement.record.state==="draft"||viewSettlement.record.rollback_data?<>
+      <button className="btn-light" onClick={()=>void editSettlement(viewSettlement.record)}>Edit</button>
+      <button className="btn-light text-red-700" onClick={()=>void deleteSettlement(viewSettlement.record)}>Delete</button>
+      {viewSettlement.record.state==="draft"&&<button className="btn-primary" onClick={()=>void closeSettlement(viewSettlement.record)}>Close lease</button>}
+    </>:undefined}/>}
     {toast&&<div className="fixed bottom-5 right-5 z-50 flex max-w-[380px] items-center gap-2 rounded-xl bg-[#20372d] px-4 py-3 text-sm text-white shadow-xl"><Check size={15} className="text-[#d4e88a]"/>{toast}</div>}
   </div>;
 }
@@ -300,19 +331,26 @@ function Deposits({records,leases,tenants,units,properties,onAdd,onEdit}:{record
         {!records.length&&<p className="py-4 text-xs text-[#89938c]">No deposit entries yet.</p>}</div></section></>;
 }
 
-function Exits({exits,leases,tenants,properties,units,charges,onPayment,onCalculate,onView}:{exits:Row[];leases:Row[];tenants:Row[];properties:Row[];units:Row[];charges:Row[];onPayment:(l:Row)=>void;onCalculate:()=>void;onView:(l:Row,e:Row)=>void}) {
+function Exits({exits,leases,tenants,properties,units,charges,onPayment,onCalculate,onView,onEdit,onDelete,onCloseLease}:{exits:Row[];leases:Row[];tenants:Row[];properties:Row[];units:Row[];charges:Row[];onPayment:(l:Row)=>void;onCalculate:()=>void;onView:(l:Row,e:Row)=>void;onEdit:(e:Row)=>void;onDelete:(e:Row)=>void;onCloseLease:(e:Row)=>void}) {
   const ended=leases.filter(l=>l.status==="ended");
+  const drafts=exits.filter(e=>e.state==="draft");
   const records=ended.map(l=>({lease:l,exit:exits.find(e=>e.lease_id===l.id)}));
   const outstanding=(c:Row)=>c.status==="due"?Math.max(0,Number(c.amount)-Number(c.paid_amount||0)):0;
   const total=charges.filter(c=>ended.some(l=>l.id===c.lease_id)).reduce((sum,c)=>sum+outstanding(c),0);
   return <div className="space-y-4">
     <div className="flex justify-end"><button className="btn-primary" onClick={onCalculate}><Plus size={16}/> Exit calculation</button></div>
     <div className="surface p-5"><div className="text-xs text-[#89938c]">Move-out outstanding</div><div className="mt-2 font-display text-2xl font-extrabold">{money(total)}</div><p className="mt-1 text-xs text-[#89938c]">Unpaid charges from ended leases.</p></div>
+    {drafts.map(e=>{const l=leases.find(x=>x.id===e.lease_id);if(!l)return null;return <article key={e.id} className="surface cursor-pointer p-5" onClick={()=>onView(l,e)}>
+      <div className="flex flex-wrap items-center gap-3"><div className="min-w-[160px] flex-1"><button className="text-left text-sm font-bold hover:underline" onClick={ev=>{ev.stopPropagation();onView(l,e);}}>{tenantName(tenants,l.tenant_id)} · {properties.find(p=>p.id===l.property_id)?.name||"Property"} / {units.find(u=>u.id===l.unit_id)?.label||"Unit"}</button>
+        <p className="mt-1 text-xs text-[#89938c]">Exit {shortDate(e.exit_date)} · Draft settlement</p></div>
+        <div className="flex flex-wrap gap-2" onClick={ev=>ev.stopPropagation()}><button className="btn-light" onClick={()=>onEdit(e)}>Edit</button><button className="btn-light text-red-700" onClick={()=>onDelete(e)}>Delete</button><button className="btn-primary" onClick={()=>onCloseLease(e)}>Close lease</button></div></div>
+    </article>})}
     {records.map(({lease:l,exit:e})=>{const p=properties.find(x=>x.id===l.property_id),u=units.find(x=>x.id===l.unit_id);const due=charges.filter(c=>c.lease_id===l.id&&outstanding(c)>0).sort((a,b)=>a.due_date.localeCompare(b.due_date));const balance=due.reduce((sum,c)=>sum+outstanding(c),0);
-      return <article key={l.id} className="surface p-5"><div className="flex flex-wrap items-center gap-4"><span className="grid h-10 w-10 place-items-center rounded-xl bg-[#f2f4f1] text-[#78847c]"><LogOut size={17}/></span><div className="min-w-[160px] flex-1"><div className="text-sm font-bold">{tenantName(tenants,l.tenant_id)} · {p?.name||"Property"} / {u?.label||"Unit"}</div><div className="mt-1 text-xs text-[#89938c]">Moved out {shortDate(e?.exit_date||l.end_date)}{e?.notes?` · ${e.notes}`:""}</div></div><div className="text-right"><div className="text-[10px] text-[#89938c]">Outstanding</div><div className="mt-1 text-sm font-bold text-[#a07330]">{money(balance)}</div></div>{balance>0&&<button className="btn-light" onClick={()=>onPayment(l)}>Record payment</button>}</div>
-      {e?.settlement&&<button className="btn-light mt-3" onClick={()=>onView(l,e)}>View settlement image</button>}
+      return <article key={l.id} className={`surface p-5 ${e?.settlement?"cursor-pointer":""}`} onClick={()=>{if(e?.settlement)onView(l,e);}}><div className="flex flex-wrap items-center gap-4"><span className="grid h-10 w-10 place-items-center rounded-xl bg-[#f2f4f1] text-[#78847c]"><LogOut size={17}/></span><div className="min-w-[160px] flex-1"><div className="text-sm font-bold">{tenantName(tenants,l.tenant_id)} · {p?.name||"Property"} / {u?.label||"Unit"}</div><div className="mt-1 text-xs text-[#89938c]">Moved out {shortDate(e?.exit_date||l.end_date)}{e?.notes?` · ${e.notes}`:""}</div></div><div className="text-right"><div className="text-[10px] text-[#89938c]">Outstanding</div><div className="mt-1 text-sm font-bold text-[#a07330]">{money(balance)}</div></div>{balance>0&&<button className="btn-light" onClick={ev=>{ev.stopPropagation();onPayment(l);}}>Record payment</button>}</div>
+      {e?.settlement&&<button className="btn-light mt-3" onClick={ev=>{ev.stopPropagation();onView(l,e);}}>View settlement</button>}
+      {e?.rollback_data&&<div className="mt-3 flex gap-2" onClick={ev=>ev.stopPropagation()}><button className="btn-light" onClick={()=>onEdit(e)}>Edit</button><button className="btn-light text-red-700" onClick={()=>onDelete(e)}>Delete</button></div>}
       {due.length>0&&<div className="mt-4 divide-y divide-[#edf0eb] border-t border-[#edf0eb]">{due.map(c=><div key={c.id} className="flex justify-between gap-3 py-3 text-xs"><span className="text-[#78857c]">{c.label} · Due {shortDate(c.due_date)}</span><span className="font-bold">{money(outstanding(c))}</span></div>)}</div>}</article>})}
-    {!records.length&&<Empty label="Recorded tenant move-outs will appear here" action="" onClick={()=>{}}/>}
+    {!records.length&&!drafts.length&&<Empty label="Recorded tenant move-outs will appear here" action="" onClick={()=>{}}/>}
   </div>;
 }
 function Notes({notes,tenants,properties,onAdd}:{notes:Row[];tenants:Row[];properties:Row[];onAdd:()=>void}){return <div className="grid gap-3 md:grid-cols-2">{notes.map(n=><article key={n.id} className="surface p-5"><div className="flex items-start gap-3"><StickyNote className="mt-0.5 text-[#538168]" size={17}/><div className="flex-1"><div className="text-sm font-bold">{n.title}</div><div className="mt-2 whitespace-pre-wrap text-xs leading-5 text-[#748078]">{n.body||"No details"}</div><div className="mt-3 text-[10px] text-[#98a199]">{n.tenant_id?tenantName(tenants,n.tenant_id):"General"}{n.property_id?` · ${properties.find(p=>p.id===n.property_id)?.name||"Property"}`:""} · {shortDate(n.created_at?.slice(0,10))}</div></div></div></article>)}{notes.length===0&&<div className="surface md:col-span-2"><Empty label="Keep private reminders and notes for your portfolio" action="Add a note" onClick={onAdd}/></div>}</div>;}
