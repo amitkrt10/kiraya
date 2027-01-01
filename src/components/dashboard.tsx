@@ -229,7 +229,7 @@ function Overview({expected,collected,overdue,props,units,occupied,tenants,activ
 
 function Properties({properties,units,leases,onAdd,onAddUnit,onEditProperty,onDeleteProperty,onEditUnit,onDeleteUnit}:{properties:Row[];units:Row[];leases:Row[];onAdd:()=>void;onAddUnit:(p:Row)=>void;onEditProperty:(p:Row)=>void;onDeleteProperty:(p:Row)=>void;onEditUnit:(u:Row)=>void;onDeleteUnit:(u:Row)=>void}) {
   return <div className="grid gap-4 lg:grid-cols-2">{properties.map(p=>{
-    const list=units.filter(u=>u.property_id===p.id), hasHistory=leases.some(l=>l.property_id===p.id);
+    const list=units.filter(u=>u.property_id===p.id).sort((a,b)=>String(a.label).localeCompare(String(b.label),"en",{numeric:true,sensitivity:"base"})), hasHistory=leases.some(l=>l.property_id===p.id);
     return <article key={p.id} className="surface p-5">
       <div className="flex items-start gap-4"><span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-[#edf3eb] text-[#35734f]"><Building2 size={22}/></span><div className="min-w-0 flex-1"><div className="font-display text-base font-extrabold">{p.name}</div><div className="mt-1 text-xs text-[#859087]">{p.address}{p.city?`, ${p.city}`:""}</div></div><span className="rounded-full bg-[#f2f5ef] px-2.5 py-1 text-[10px] font-semibold text-[#6e7c70]">{p.property_type}</span></div>
       <div className="mt-5 grid grid-cols-3 divide-x divide-[#edf0eb] border-t border-[#edf0eb] pt-4"><Metric label="Units" value={list.length}/><Metric label="Occupied" value={list.filter(u=>u.status==="occupied").length}/><Metric label="Monthly rent" value={money(leases.filter(l=>l.property_id===p.id&&l.status==="active").reduce((s,l)=>s+Number(l.monthly_rent),0))}/></div>
