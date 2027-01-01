@@ -36,7 +36,8 @@ export function MonthlyBilling({readings,leases,units,tenants,properties,charges
   const unitLabel=(l:Row)=>units.find(u=>u.id===l.unit_id)?.label||"Unit";
   const propertyLabel=(l:Row)=>properties.find(p=>p.id===l.property_id)?.name||"Property";
   const tenantLabel=(l:Row)=>tenants.find(t=>t.id===l.tenant_id)?.name||"Tenant";
-  const chartMax=Math.max(1,...scoped.flatMap(l=>[Number(starting(l,month)?.reading_value||0),Number(closing(l,month)?.reading_value||0)]));
+  const consumption=(l:Row)=>{const start=starting(l,month),end=closing(l,month);return start&&end?Number(end.reading_value)-Number(start.reading_value):null;};
+  const chartMax=Math.max(1,...scoped.map(l=>Math.max(0,consumption(l)??0)));
   function selectMonth(m:string){if(m){setMonth(m);setValues({});}}
   async function saveReadings(){
     setBusy(true);
@@ -65,12 +66,15 @@ export function MonthlyBilling({readings,leases,units,tenants,properties,charges
   const partial=confirmMonth?pending(confirmMonth).filter(l=>l.start_date>`${confirmMonth}-01`||(l.end_date&&l.end_date<lastDay(confirmMonth))):[];
   return <div className="space-y-5">
     <section className="surface p-5 sm:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-display text-base font-extrabold">Meter readings by unit</h2><p className="mt-1 text-xs text-[#89938c]">{monthLabel(month)} usage · closing readings on {shortDate(`${shiftMonth(month,1)}-01`)}</p></div>
+      <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-display text-base font-extrabold">Electricity consumption by unit</h2><p className="mt-1 text-xs text-[#89938c]">{monthLabel(month)} · closing reading minus starting reading</p></div>
         <label className="flex items-center gap-2 text-xs font-semibold text-[#68756d]">Month and year <input aria-label="Chart month and year" className="field w-auto" type="month" value={month} onChange={e=>selectMonth(e.target.value)}/></label>
       </div>
-      <div className="mt-5 flex flex-wrap gap-4 text-xs text-[#68756d]"><span className="flex items-center gap-2"><i className="h-3 w-3 rounded-sm bg-[#a9c8b5]"/>Starting reading</span><span className="flex items-center gap-2"><i className="h-3 w-3 rounded-sm bg-[#287653]"/>Closing reading</span></div>
-      {scoped.length?<div className="mt-4 overflow-x-auto"><div className="flex min-w-max items-end gap-5 border-b border-[#e2e9e1] px-3 pb-2 pt-6">{scoped.map(l=>{const start=starting(l,month),close=closing(l,month);return <div key={l.id} className="flex w-[120px] flex-col items-center">
-        <div className="flex h-[180px] w-full items-end justify-center gap-2">{[{r:start,color:"#a9c8b5",label:"Starting"},{r:close,color:"#287653",label:"Closing"}].map(({r,color,label})=><div key={label} className="flex h-full w-10 flex-col justify-end items-center" title={`${label}: ${r?Number(r.reading_value).toLocaleString("en-IN"):"Pending"}`}><span className="mb-1 text-[11px] font-bold text-[#526259]">{r?Number(r.reading_value).toLocaleString("en-IN"):"—"}</span><div className="w-full rounded-t-md" style={{height:r?`${Math.max(2,Number(r.reading_value)/chartMax*82)}%`:"2px",background:r?color:"#e3e8e1"}}/></div>)}</div>
+      <div className="mt-5 flex items-center gap-2 text-xs text-[#68756d]"><i className="h-3 w-3 rounded-sm bg-[#287653]"/>Units consumed (kWh)</div>
+      {scoped.length?<div className="mt-4 overflow-x-auto"><div className="flex min-w-max items-end gap-5 border-b border-[#e2e9e1] px-3 pb-2 pt-6">{scoped.map(l=>{const usage=consumption(l);return <div key={l.id} className="flex w-[120px] flex-col items-center">
+        <div className="flex h-[180px] w-full flex-col items-center justify-end" title={usage===null?"Reading pending":`${usage.toLocaleString("en-IN")} kWh`}>
+          <span className="mb-1 text-[11px] font-bold text-[#526259]">{usage===null?"Pending":usage<0?"Check readings":usage.toLocaleString("en-IN")}</span>
+          <div className="w-12 rounded-t-md" style={{height:usage===null||usage<0?"2px":`${Math.max(1,usage/chartMax*82)}%`,background:usage===null||usage<0?"#e3e8e1":"#287653"}}/>
+        </div>
         <div className="mt-2 max-w-full truncate text-xs font-bold" title={unitLabel(l)}>{unitLabel(l)}</div><div className="max-w-full truncate text-[10px] text-[#89938c]" title={propertyLabel(l)}>{propertyLabel(l)}</div>
       </div>})}</div></div>:<p className="py-10 text-center text-xs text-[#89938c]">No leases for this month.</p>}
     </section>
