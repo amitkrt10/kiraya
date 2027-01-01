@@ -12,7 +12,7 @@ const dateText=(date:string|undefined)=>{if(!date)return "—";const [y,m,d]=dat
 export function DueBreakdown({tenant,unit,property,lease,charges,readings,onClose}:{tenant:string;unit:string;property:string;lease:Row;charges:Row[];readings:Row[];onClose:()=>void}) {
   const [message,setMessage]=useState("");
   const unpaid=charges.filter(c=>c.status==="due"&&dueBalance(c)>0);
-  const period=unpaid.map(c=>String(c.period_start).slice(0,7)).sort().at(-1)||"";
+  const period=charges.filter(c=>["due","paid"].includes(c.status)).map(c=>String(c.period_start).slice(0,7)).sort().at(-1)||"";
   const current=charges.filter(c=>["due","paid"].includes(c.status)&&String(c.period_start).slice(0,7)===period&&(dueBalance(c)>0||Number(c.credit_applied||0)>0));
   const previous=unpaid.filter(c=>String(c.period_start).slice(0,7)<period).reduce((sum,c)=>sum+dueBalance(c),0);
   const grouped=new Map<string,number>();
@@ -27,7 +27,7 @@ export function DueBreakdown({tenant,unit,property,lease,charges,readings,onClos
   const currentReading=meter?Number(meter.reading_value):null, previousReading=prior?Number(prior.reading_value):null;
   const usage=currentReading!==null&&previousReading!==null?currentReading-previousReading:null;
   const meterLines:[string,string][]=[["Current reading",numberText(currentReading)],["Previous reading",numberText(previousReading)],["Units consumed",numberText(usage)]];
-  const dueDate=unpaid.map(c=>String(c.due_date||"")).filter(Boolean).sort()[0];
+  const dueDate=charges.filter(c=>String(c.period_start).slice(0,7)===period&&["due","paid"].includes(c.status)).map(c=>String(c.due_date||"")).filter(Boolean).sort()[0];
   const periodLabel=period.replace("-","/");
   useEffect(()=>{const onKey=(e:KeyboardEvent)=>{if(e.key==="Escape")onClose();};window.addEventListener("keydown",onKey);return ()=>window.removeEventListener("keydown",onKey);},[onClose]);
 
@@ -63,6 +63,7 @@ export function DueBreakdown({tenant,unit,property,lease,charges,readings,onClos
         <div className={`${rowClass} bg-[#e3eee1] font-bold text-[#174d39]`}><span className="p-3">Total</span><span className="p-3 text-right">{dueMoney(total)}</span></div></div>
       <div className="mt-4 overflow-hidden rounded-lg border border-[#d5e0d6] text-sm"><div className={`${rowClass} bg-[#51685a] font-bold text-white`}><span className="p-3">Meter</span><span className="p-3 text-right">{unit}</span></div>
         {meterLines.map(([label,value])=><div key={label} className={rowClass}><span className="bg-[#f3f7f1] p-3">{label}</span><span className="p-3 text-right">{value}</span></div>)}</div>
+      {previous>0&&<p className="mt-3 text-xs text-[#65756b]">Previous due includes the remaining unpaid balance from earlier months.</p>}
       <p className="mt-4 text-center text-sm font-bold text-[#174d39]">Pay by {dateText(dueDate)}</p>
       <div className="mt-5 flex flex-wrap justify-end gap-2"><button className="btn-light" onClick={()=>void downloadImage()}><Download size={15}/> Download image</button><button className="btn-primary" onClick={()=>void copyImage()}><Copy size={15}/> Copy as image</button></div>
       {message&&<p role="status" className="mt-3 text-right text-xs text-[#65756b]">{message}</p>}
