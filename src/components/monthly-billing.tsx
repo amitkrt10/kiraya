@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { shortDate } from "@/lib/money";
+import { DueBreakdown, dueBalance, dueMoney } from "@/components/due-breakdown";
 
 type Row = Record<string, any>;
 const monthKey = (d:Date) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`;
@@ -19,6 +20,8 @@ export function MonthlyBilling({readings,leases,units,tenants,properties,charges
   const [busy,setBusy]=useState(false);
   const [confirmMonth,setConfirmMonth]=useState("");
   const [full,setFull]=useState<string[]>([]);
+  const [leaseFilter,setLeaseFilter]=useState("");
+  const [selectedBill,setSelectedBill]=useState<{leaseId:string;period:string}|null>(null);
   const relevant=leases.filter(l=>["active","ended"].includes(l.status));
   const forMonth=(m:string)=>relevant.filter(l=>l.start_date<=lastDay(m)&&(!l.end_date||l.end_date>=`${m}-01`));
   const closingDate=(l:Row,m:string)=>l.end_date&&l.end_date<=lastDay(m)?l.end_date:`${shiftMonth(m,1)}-01`;
@@ -36,6 +39,14 @@ export function MonthlyBilling({readings,leases,units,tenants,properties,charges
   const unitLabel=(l:Row)=>units.find(u=>u.id===l.unit_id)?.label||"Unit";
   const propertyLabel=(l:Row)=>properties.find(p=>p.id===l.property_id)?.name||"Property";
   const tenantLabel=(l:Row)=>tenants.find(t=>t.id===l.tenant_id)?.name||"Tenant";
+  const historyMap=new Map<string,{lease:Row;period:string;items:Row[]}>();
+  for(const c of charges){if(!["due","paid"].includes(c.status)||!c.period_start||!c.lease_id)continue;
+    const l=leases.find(x=>x.id===c.lease_id);if(!l||leaseFilter&&l.id!==leaseFilter)continue;
+    const period=String(c.period_start).slice(0,7),key=`${l.id}-${period}`;
+    const group=historyMap.get(key)||{lease:l,period,items:[]};group.items.push(c);historyMap.set(key,group);
+  }
+  const history=[...historyMap.values()].sort((a,b)=>b.period.localeCompare(a.period)||String(a.lease.id).localeCompare(String(b.lease.id)));
+  const selectedLease=selectedBill?leases.find(l=>l.id===selectedBill.leaseId):undefined;
   const consumption=(l:Row)=>{const start=starting(l,month),end=closing(l,month);return start&&end?Number(end.reading_value)-Number(start.reading_value):null;};
   const chartMax=Math.max(1,...scoped.map(l=>Math.max(0,consumption(l)??0)));
   function selectMonth(m:string){if(m){setMonth(m);setValues({});}}
@@ -88,6 +99,14 @@ export function MonthlyBilling({readings,leases,units,tenants,properties,charges
       <tbody>{months.map(m=>{const list=forMonth(m),read=list.filter(l=>closing(l,m)).length,paid=list.filter(l=>billed(l,m)).length;return <tr key={m} className={`border-b border-[#edf0eb] last:border-0 ${m===month?"bg-[#f2f7f0]":""}`}><td className="px-5 py-4"><button className="text-xs font-bold text-[#286848] hover:underline" onClick={()=>selectMonth(m)}>{monthLabel(m)}</button></td>
         <td className="px-4 py-4"><Status done={list.length>0&&read===list.length} empty={!list.length} text={`${read}/${list.length}`}/></td><td className="px-4 py-4">{list.length>0&&paid===list.length?<span className="text-xs font-bold text-[#36764e]">Billing is done</span>:canBill(m)?<button className="btn-primary px-3 py-2 text-xs" disabled={busy} onClick={()=>requestBill(m)}>Create bill</button>:<span className="text-xs text-[#89938c]">{list.length?"Pending":"—"}</span>}</td></tr>})}</tbody></table></div>
     </section>
+    <section className="surface overflow-hidden"><div className="flex flex-wrap items-center justify-between gap-3 p-5 sm:px-6"><div><h2 className="font-display text-base font-extrabold">Bill history</h2><p className="mt-1 text-xs text-[#89938c]">Select a bill to view its breakdown.</p></div>
+      <label className="flex items-center gap-2 text-xs font-semibold text-[#68756d]">Lease <select className="field w-auto" value={leaseFilter} onChange={e=>setLeaseFilter(e.target.value)}><option value="">All leases</option>{relevant.map(l=><option key={l.id} value={l.id}>{tenantLabel(l)} · {propertyLabel(l)} / {unitLabel(l)} · {shortDate(l.start_date)}</option>)}</select></label></div>
+      <div className="overflow-x-auto"><table className="w-full min-w-[600px] text-left"><thead className="border-y border-[#eff1ed] bg-[#fafbf9] text-[10px] font-bold uppercase tracking-wide text-[#89938c]"><tr><th className="px-5 py-3">Month</th><th className="px-4 py-3">Lease</th><th className="px-4 py-3 text-right">Charges</th><th className="px-4 py-3 text-right">Balance</th><th className="px-4 py-3">Status</th></tr></thead><tbody>
+        {history.map(({lease:l,period,items})=>{const balance=items.reduce((sum,c)=>sum+(c.status==="due"?dueBalance(c):0),0),amount=items.reduce((sum,c)=>sum+Number(c.amount||0),0);return <tr key={`${l.id}-${period}`} onClick={()=>setSelectedBill({leaseId:l.id,period})} className="cursor-pointer border-b border-[#edf0eb] text-xs last:border-0 hover:bg-[#f2f7f0]">
+          <td className="px-5 py-4"><button className="font-bold text-[#286848] hover:underline" aria-haspopup="dialog">{monthLabel(period)}</button></td><td className="px-4 py-4"><div className="font-semibold">{tenantLabel(l)} · {unitLabel(l)}</div><div className="mt-1 text-[10px] text-[#89938c]">{propertyLabel(l)}</div></td><td className="px-4 py-4 text-right">{dueMoney(amount)}</td><td className="px-4 py-4 text-right font-semibold">{dueMoney(balance)}</td><td className="px-4 py-4"><span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${balance>0?"bg-[#fbf0dd] text-[#a07330]":"bg-[#eaf4ec] text-[#36764e]"}`}>{balance>0?"Outstanding":"Paid"}</span></td></tr>})}
+      </tbody></table></div>{!history.length&&<p className="p-6 text-center text-xs text-[#89938c]">No bills found for this lease selection.</p>}
+    </section>
+    {selectedBill&&selectedLease&&<DueBreakdown tenant={tenantLabel(selectedLease)} unit={unitLabel(selectedLease)} property={propertyLabel(selectedLease)} lease={selectedLease} charges={charges.filter(c=>c.lease_id===selectedLease.id&&c.status!=="void")} readings={readings} billPeriod={selectedBill.period} onClose={()=>setSelectedBill(null)}/>}
     {confirmMonth&&<div className="fixed inset-0 z-40 grid place-items-center bg-black/40 p-4"><div className="surface w-full max-w-lg space-y-4 p-5"><h3 className="font-display text-lg font-bold">Partial month billing · {monthLabel(confirmMonth)}</h3><p className="text-xs text-[#89938c]">Choose how to bill each partial lease. Proration uses a 30-day month.</p>{partial.map(l=><label key={l.id} className="flex items-center justify-between gap-3 border-t border-[#edf0eb] pt-3 text-xs"><span>{unitLabel(l)} · {tenantLabel(l)}</span><select className="field w-auto" value={full.includes(l.id)?"full":"prorated"} onChange={e=>setFull(e.target.value==="full"?[...full,l.id]:full.filter(x=>x!==l.id))}><option value="prorated">Prorate by days</option><option value="full">Charge full month</option></select></label>)}<div className="flex justify-end gap-2"><button className="btn-light" onClick={()=>setConfirmMonth("")}>Cancel</button><button className="btn-primary" disabled={busy} onClick={()=>void generate(confirmMonth,full)}>Generate bills</button></div></div></div>}
   </div>;
 }

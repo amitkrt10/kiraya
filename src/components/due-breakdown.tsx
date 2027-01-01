@@ -9,19 +9,21 @@ export const dueMoney = (amount:number) => new Intl.NumberFormat("en-IN", {style
 const numberText=(value:number|null)=>value===null?"—":value.toLocaleString("en-IN",{maximumFractionDigits:2});
 const dateText=(date:string|undefined)=>{if(!date)return "—";const [y,m,d]=date.slice(0,10).split("-");return `${Number(d)}-${Number(m)}-${y}`;};
 
-export function DueBreakdown({tenant,unit,property,lease,charges,readings,onClose}:{tenant:string;unit:string;property:string;lease:Row;charges:Row[];readings:Row[];onClose:()=>void}) {
+export function DueBreakdown({tenant,unit,property,lease,charges,readings,billPeriod,onClose}:{tenant:string;unit:string;property:string;lease:Row;charges:Row[];readings:Row[];billPeriod?:string;onClose:()=>void}) {
   const [message,setMessage]=useState("");
   const unpaid=charges.filter(c=>c.status==="due"&&dueBalance(c)>0);
-  const period=charges.filter(c=>["due","paid"].includes(c.status)).map(c=>String(c.period_start).slice(0,7)).sort().at(-1)||"";
-  const current=charges.filter(c=>["due","paid"].includes(c.status)&&String(c.period_start).slice(0,7)===period&&(dueBalance(c)>0||Number(c.credit_applied||0)>0));
+  const period=billPeriod||charges.filter(c=>["due","paid"].includes(c.status)).map(c=>String(c.period_start).slice(0,7)).sort().at(-1)||"";
+  const current=charges.filter(c=>["due","paid"].includes(c.status)&&String(c.period_start).slice(0,7)===period&&(!!billPeriod||dueBalance(c)>0||Number(c.credit_applied||0)>0));
   const previous=unpaid.filter(c=>String(c.period_start).slice(0,7)<period).reduce((sum,c)=>sum+dueBalance(c),0);
   const grouped=new Map<string,number>();
-  for(const c of current){const label=String(c.label||"Charge");grouped.set(label,(grouped.get(label)||0)+dueBalance(c)+Number(c.credit_applied||0));}
+  for(const c of current){const label=String(c.label||"Charge");grouped.set(label,(grouped.get(label)||0)+(billPeriod?Number(c.amount||0):dueBalance(c)+Number(c.credit_applied||0)));}
   const lines=[...grouped.entries()].sort((a,b)=>["Rent","Electricity","Maintenance"].indexOf(a[0])-["Rent","Electricity","Maintenance"].indexOf(b[0]));
   const credit=current.reduce((sum,c)=>sum+Number(c.credit_applied||0),0);
   if(credit>0)lines.push(["Advance credit",-credit]);
+  const paid= billPeriod?current.reduce((sum,c)=>sum+Math.max(0,Number(c.paid_amount||0)-Number(c.credit_applied||0)),0):0;
+  if(paid>0)lines.push(["Payments applied",-paid]);
   if(previous>0)lines.push(["Previous due",previous]);
-  const total=unpaid.reduce((sum,c)=>sum+dueBalance(c),0);
+  const total=unpaid.filter(c=>String(c.period_start).slice(0,7)<=period).reduce((sum,c)=>sum+dueBalance(c),0);
   const meter=readings.find(r=>r.lease_id===lease.id&&r.reading_type==="Electricity"&&!r.is_move_in&&String(r.billing_period).slice(0,7)===period);
   const prior=readings.find(r=>r.lease_id===lease.id&&r.reading_type==="Electricity"&&(String(lease.start_date).slice(0,7)===period?r.is_move_in&&r.reading_date===lease.start_date:!r.is_move_in&&r.reading_date===`${period}-01`));
   const currentReading=meter?Number(meter.reading_value):null, previousReading=prior?Number(prior.reading_value):null;
@@ -56,14 +58,14 @@ export function DueBreakdown({tenant,unit,property,lease,charges,readings,onClos
   const rowClass="grid grid-cols-2 divide-x divide-[#d5e0d6] border-b border-[#d5e0d6] last:border-b-0";
   return <div className="fixed inset-0 z-40 grid place-items-center bg-[#16251d]/45 p-4" onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}}>
     <section role="dialog" aria-modal="true" aria-labelledby="due-title" className="max-h-[90vh] w-full max-w-[480px] overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl sm:p-6">
-      <div className="flex items-start justify-between gap-3"><div><h2 id="due-title" className="font-display text-lg font-extrabold">Due breakdown</h2><p className="mt-1 text-xs text-[#718078]">{tenant} · {property} / {unit}</p></div><button autoFocus aria-label="Close breakdown" className="rounded-lg p-2 text-[#78857c] hover:bg-[#f1f4ee]" onClick={onClose}><X size={18}/></button></div>
+      <div className="flex items-start justify-between gap-3"><div><h2 id="due-title" className="font-display text-lg font-extrabold">{billPeriod?"Bill breakdown":"Due breakdown"}</h2><p className="mt-1 text-xs text-[#718078]">{tenant} · {property} / {unit}</p></div><button autoFocus aria-label="Close breakdown" className="rounded-lg p-2 text-[#78857c] hover:bg-[#f1f4ee]" onClick={onClose}><X size={18}/></button></div>
       <div className="mt-5 text-center font-display text-2xl font-extrabold text-[#174d39]">Total = {dueMoney(total)}</div>
       <div className="mt-4 overflow-hidden rounded-lg border border-[#d5e0d6] text-sm"><div className={`${rowClass} bg-[#174d39] font-bold text-white`}><span className="p-3">{periodLabel}</span><span className="p-3 text-right">{unit}</span></div>
         {lines.map(([label,value])=><div key={label} className={rowClass}><span className="bg-[#f3f7f1] p-3">{label}</span><span className="p-3 text-right">{dueMoney(value)}</span></div>)}
         <div className={`${rowClass} bg-[#e3eee1] font-bold text-[#174d39]`}><span className="p-3">Total</span><span className="p-3 text-right">{dueMoney(total)}</span></div></div>
       <div className="mt-4 overflow-hidden rounded-lg border border-[#d5e0d6] text-sm"><div className={`${rowClass} bg-[#51685a] font-bold text-white`}><span className="p-3">Meter</span><span className="p-3 text-right">{unit}</span></div>
         {meterLines.map(([label,value])=><div key={label} className={rowClass}><span className="bg-[#f3f7f1] p-3">{label}</span><span className="p-3 text-right">{value}</span></div>)}</div>
-      {previous>0&&<p className="mt-3 text-xs text-[#65756b]">Previous due includes the remaining unpaid balance from earlier months.</p>}
+      {previous>0&&<p className="mt-3 text-xs text-[#65756b]">Previous due includes the balance still unpaid from earlier months.</p>}
       <p className="mt-4 text-center text-sm font-bold text-[#174d39]">Pay by {dateText(dueDate)}</p>
       <div className="mt-5 flex flex-wrap justify-end gap-2"><button className="btn-light" onClick={()=>void downloadImage()}><Download size={15}/> Download image</button><button className="btn-primary" onClick={()=>void copyImage()}><Copy size={15}/> Copy as image</button></div>
       {message&&<p role="status" className="mt-3 text-right text-xs text-[#65756b]">{message}</p>}

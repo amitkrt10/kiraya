@@ -39,8 +39,18 @@ export default function Dashboard({ displayName, email }: { displayName: string;
   const refresh = useCallback(async () => {
     setBusy(true);
     const names = ["properties","units","tenants","leases","rent_charges","payments","maintenance_requests","meter_readings","deposit_transactions","tenant_access","tenant_exits","notes","workspace_admins"];
+    async function loadHistoryTable(name:string) {
+      const data:Row[]=[];
+      for(let offset=0;;offset+=500){
+        const page=await supabase.from(name).select("*").order("id").range(offset,offset+499);
+        if(page.error||!page.data)break;
+        data.push(...page.data);
+        if(page.data.length<500)break;
+      }
+      return {data};
+    }
     const [results, authResult, ownerResult] = await Promise.all([
-      Promise.all(names.map((name) => supabase.from(name).select("*").limit(500))),
+      Promise.all(names.map((name) => ["properties","units","tenants","leases","rent_charges","meter_readings"].includes(name) ? loadHistoryTable(name) : supabase.from(name).select("*").limit(500))),
       supabase.auth.getUser(),
       supabase.rpc("current_owner_id"),
     ]);
