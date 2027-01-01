@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Activity, ArrowDownLeft, ArrowRight, ArrowUpRight, Bell, Building2, CalendarDays, Check, ChevronDown, CircleHelp, CreditCard, DoorOpen, FileText, Home, KeyRound, LogOut, Menu, Pencil, Plus, Search, Settings2, ShieldCheck, Sparkles, StickyNote, Trash2, UserRound, Users, X, Zap } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { KirayaLogo } from "@/components/kiraya-logo";
 import { money, shortDate } from "@/lib/money";
 
 type Tab = "overview" | "properties" | "tenants" | "leases" | "payments" | "requests" | "meters" | "deposits" | "exits" | "notes" | "team";
@@ -177,7 +178,7 @@ export default function Dashboard({ displayName, email }: { displayName: string;
   const filtered=(list:Row[], keys:string[])=>list.filter(row=>keys.some(key=>String(row[key]||"").toLowerCase().includes(search.toLowerCase())));
   return <div className="min-h-screen bg-[#f5f6f2]">
     <aside className={`fixed inset-y-0 left-0 z-30 flex w-[248px] flex-col bg-[#fff] px-4 pb-4 pt-5 shadow-[1px_0_0_#e8ebe5] transition-transform md:translate-x-0 ${menuOpen?"translate-x-0":"-translate-x-full"}`}>
-      <div className="flex items-center justify-between px-2"><div className="flex items-center gap-2.5 font-display text-xl font-extrabold tracking-[-.04em]"><span className="grid h-9 w-9 place-items-center rounded-[12px] bg-[#1d684d] text-white"><Building2 size={19}/></span>kiraya<span className="mb-2 h-1.5 w-1.5 rounded-full bg-[#c7da64]"/></div><button className="md:hidden" onClick={()=>setMenuOpen(false)}><X size={18}/></button></div>
+      <div className="flex items-center justify-between px-2"><KirayaLogo className="text-[#176449]"/><button className="md:hidden" onClick={()=>setMenuOpen(false)}><X size={18}/></button></div>
       <div className="mt-9 px-3 text-[10px] font-bold uppercase tracking-[.16em] text-[#a0aaa3]">Workspace</div>
       <nav className="mt-2 space-y-1">{tabs.filter(t=>t.id!=="team"||ownerId===userId).map(({id,label,icon:Icon})=><button key={id} onClick={()=>{setTab(id);setSearch("");setMenuOpen(false);}} className={`flex w-full items-center gap-3 rounded-[11px] px-3 py-[10px] text-left text-[13px] font-medium transition ${tab===id?"bg-[#eaf2ec] text-[#1d684d]":"text-[#66736b] hover:bg-[#f6f7f4] hover:text-[#23352d]"}`}><Icon size={17} strokeWidth={tab===id?2.2:1.8}/>{label}{id==="requests"&&requests.filter(r=>r.status==="open").length>0&&<span className="ml-auto rounded-full bg-[#f4e9cd] px-2 py-0.5 text-[10px] font-bold text-[#89641e]">{requests.filter(r=>r.status==="open").length}</span>}</button>)}</nav>
       <div className="mt-auto rounded-2xl bg-[#f4f6f2] p-4"><div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#e7edcf] text-[#49663b]"><Sparkles size={16}/></div><div className="mt-3 text-[13px] font-bold">Your rentals, in sync</div><p className="mt-1.5 text-[11px] leading-[1.55] text-[#758078]">Share a private tenant portal for rent updates and requests.</p><button onClick={()=>setTab("tenants")} className="mt-3 flex items-center gap-1 text-[11px] font-bold text-[#1d684d]">Set up tenant access <ArrowRight size={12}/></button></div>

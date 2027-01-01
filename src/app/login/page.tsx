@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ArrowRight, Building2, Eye, EyeOff, KeyRound, LockKeyhole, Mail, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
+import { KirayaLogo } from "@/components/kiraya-logo";
 
 export default function LoginPage() {
   const [mode, setMode] = useState<"login" | "signup">("login");
@@ -62,7 +63,7 @@ export default function LoginPage() {
       <div className="absolute -right-28 -top-24 h-[470px] w-[470px] rounded-full border border-white/10" />
       <div className="absolute -right-12 top-[-5px] h-[340px] w-[340px] rounded-full border border-white/10" />
       <div className="absolute -bottom-48 -left-40 h-[520px] w-[520px] rounded-full border border-white/10" />
-      <Link href="/login" className="relative flex items-center gap-3 font-display text-xl font-extrabold tracking-tight"><span className="grid h-10 w-10 place-items-center rounded-xl bg-[#e4f17d] text-[#174835]"><Building2 size={21}/></span>kiraya</Link>
+      <Link href="/login" className="relative w-fit text-[#f3f3df]"><KirayaLogo iconClassName="h-10 w-10"/></Link>
       <div className="relative max-w-xl pb-14">
         <div className="mb-7 flex items-center gap-2 text-xs font-semibold uppercase tracking-[.18em] text-[#c8d6c8]"><Sparkles size={14}/> A clearer way to rent</div>
         <h1 className="font-display text-5xl font-semibold leading-[1.12] tracking-[-.04em]">Less chasing.<br/>More peace of mind.</h1>
@@ -75,7 +76,7 @@ export default function LoginPage() {
     </section>
     <section className="flex min-h-screen items-center justify-center px-5 py-10 sm:px-10">
       <div className="w-full max-w-[410px]">
-        <Link href="/login" className="mb-12 flex items-center gap-2 font-display text-lg font-extrabold tracking-tight lg:hidden"><span className="grid h-9 w-9 place-items-center rounded-xl bg-[#1d684d] text-white"><Building2 size={19}/></span>kiraya</Link>
+        <Link href="/login" className="mb-12 block w-fit text-[#176449] lg:hidden"><KirayaLogo/></Link>
         <div className="mb-9"><div className="mb-3 text-xs font-bold uppercase tracking-[.17em] text-[#1d684d]">Welcome to Kiraya</div><h2 className="font-display text-[32px] font-bold tracking-[-.04em]">{mode === "signup" ? "Create your account" : "Good to see you"}</h2><p className="mt-2 text-sm text-[#79837e]">{mode === "signup" ? "Start bringing your rentals together." : "Sign in to pick up where you left off."}</p></div>
         {mode === "login" && <div className="mb-6 flex rounded-xl bg-[#e9ede7] p-1">
           <button onClick={()=>{setRole("landlord");setMessage("");}} className={`flex-1 rounded-lg py-2.5 text-sm font-semibold transition ${role === "landlord" ? "bg-white text-[#1b2822] shadow-sm" : "text-[#748078]"}`}>Landlord</button>
