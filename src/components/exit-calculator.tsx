@@ -10,20 +10,20 @@ type Row=Record<string,any>;
 const today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");};
 const round=(n:number)=>Math.round((n+Number.EPSILON)*100)/100;
 const daysBetween=(a:string,b:string)=>Math.max(0,Math.round((Date.parse(b)-Date.parse(a))/86400000)+1);
+const negative=(n:unknown)=>Number(n)>0?-Number(n):0;
 
 function lines(s:Row):[string,string][] {
   const rows:[string,string][]=[
     ["Exit date",shortDate(s.exit_date)],["Rent days",String(s.days)],
-    ["Rent for period",money(s.rent)],["Rent already billed",money(s.rent_already_billed)],
+    ...(Number(s.rent_already_billed)>0?[["Rent already billed",money(s.rent_already_billed)] as [string,string]]:[]),
     ...(Number(s.rent_reduction)>0?[["Rent bill reduction",money(s.rent_reduction)] as [string,string]]:[]),
-    ["Additional rent",money(s.rent_added)],["Existing unpaid charges",money(s.previous_due)],
+    ["Rent",money(s.rent_added)],["Previous due",money(s.previous_due)],
     ["Previous meter reading",String(s.previous_reading)],["Final meter reading",String(s.final_reading)],
     ["Units consumed",String(round(Number(s.final_reading)-Number(s.previous_reading)))],
     ["Electricity",money(s.electricity)],["Damage / cleaning / other",money(s.other_charges)],
   ];
-  if(Number(s.advance_credit)>0)rows.push(["Advance credit applied",money(s.advance_credit)]);
-  rows.push(["Deposit held",money(s.deposit_held)],["Deposit applied",money(s.deposit_applied)],
-    ["Refund due",money(s.refund_due)],["Remaining outstanding",money(s.outstanding)]);
+  rows.push(["Previous balance",money(negative(s.advance_credit))],["Deposit",money(negative(s.deposit_held))],
+    ["Final Due",money(Number(s.outstanding)-Number(s.refund_due))]);
   return rows;
 }
 
@@ -49,7 +49,7 @@ export function SettlementBreakdown({settlement:s,label,onClose}:{settlement:Row
       <div className="flex justify-between gap-3"><div><h2 className="font-display text-lg font-extrabold">Exit settlement</h2><p className="mt-1 text-xs text-[#78857c]">{label}</p></div><button aria-label="Close settlement" onClick={onClose}><X size={18}/></button></div>
       <div className="mt-4 divide-y divide-[#e4eae2] rounded-lg border border-[#e4eae2]">{lines(s).map(([k,v])=><div key={k} className="flex justify-between gap-3 p-2.5 text-xs"><span>{k}</span><strong>{v}</strong></div>)}</div>
       {s.notes&&<p className="mt-3 text-xs">Remark · {s.notes}</p>}
-      <p className="mt-3 text-xs text-[#78857c]">Refund due is still held until you record the refund in Deposits.</p>
+      <p className="mt-3 text-xs text-[#78857c]">A negative Final Due is a refund. Record the actual refund in Deposits.</p>
       <div className="mt-4 flex flex-wrap justify-end gap-2"><button className="btn-light" onClick={()=>void saveImage()}><Download size={15}/> Download image</button><button className="btn-primary" onClick={()=>void copy()}><Copy size={15}/> Copy as image</button></div>
       {message&&<p role="status" className="mt-2 text-xs">{message}</p>}
     </section></div>;
@@ -59,7 +59,7 @@ export function ExitCalculator({leases,tenants,units,properties,readings,charges
   const supabase=useMemo(()=>createClient(),[]);
   const [leaseId,setLeaseId]=useState(initialLease||"");
   const [date,setDate]=useState(today);
-  const [rentOverride,setRentOverride]=useState<string|null>(null);
+  const [daysOverride,setDaysOverride]=useState<string|null>(null);
   const [final,setFinal]=useState("");
   const [other,setOther]=useState("0");
   const [notes,setNotes]=useState("");
@@ -68,8 +68,10 @@ export function ExitCalculator({leases,tenants,units,properties,readings,charges
   const [result,setResult]=useState<Row|null>(null);
   const lease=leases.find(l=>l.id===leaseId);
   const label=(l:Row)=>[tenants.find(t=>t.id===l.tenant_id)?.name||"Tenant",properties.find(p=>p.id===l.property_id)?.name||"Property",units.find(u=>u.id===l.unit_id)?.label||"Unit"].join(" · ");
-  const days=lease&&date?daysBetween([String(lease.start_date),date.slice(0,7)+"-01"].sort().at(-1)!,date):0;
-  const rent=rentOverride??String(round(Number(lease?.monthly_rent||0)*Math.min(days,30)/30));
+  const defaultDays=lease&&date?daysBetween([String(lease.start_date),date.slice(0,7)+"-01"].sort().at(-1)!,date):0;
+  const daysInput=daysOverride??String(defaultDays);
+  const days=Number(daysInput);
+  const rent=round(Number(lease?.monthly_rent||0)*Math.min(Math.max(days,0),30)/30);
   const previous=readings.filter(r=>r.lease_id===leaseId&&r.reading_type==="Electricity"&&r.reading_date<=date)
     .sort((a,b)=>String(b.reading_date).localeCompare(String(a.reading_date))||String(b.created_at).localeCompare(String(a.created_at)))[0];
   const rate=Number(units.find(u=>u.id===lease?.unit_id)?.electricity_rate||0);
@@ -84,7 +86,7 @@ export function ExitCalculator({leases,tenants,units,properties,readings,charges
   const rentAdded=Math.max(0,Number(rent)-billed),electric=round(Math.max(0,Number(final)-Number(previous?.reading_value||0))*rate);
   const total=Math.max(0,round(due+rentAdded+electric+Number(other)-credit));
   async function submit(e:React.FormEvent<HTMLFormElement>){e.preventDefault();setError("");
-    if(!lease||!previous||final===""||Number(final)<Number(previous.reading_value)){setError("Choose a lease and enter a valid final reading.");return;}
+    if(!lease||!previous||final===""||Number(final)<Number(previous.reading_value)||!Number.isInteger(days)||days<1||days>31){setError("Enter valid rent days and a final reading.");return;}
     setSaving(true);
     try{const {data,error}=await supabase.rpc("calculate_and_close_lease",{p_lease_id:leaseId,p_exit_date:date,p_rent:Number(rent),p_days:days,p_final_reading:Number(final),p_other_charges:Number(other),p_notes:notes||null});
       if(error)throw new Error(error.message);setResult(data as Row);await onSaved();
@@ -94,15 +96,15 @@ export function ExitCalculator({leases,tenants,units,properties,readings,charges
   return <div className="fixed inset-0 z-40 grid place-items-center bg-[#16251d]/45 p-4" onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}}>
     <form onSubmit={submit} className="max-h-[90vh] w-full max-w-[520px] space-y-4 overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl">
       <div className="flex justify-between"><h2 className="font-display text-lg font-extrabold">Exit calculation</h2><button type="button" aria-label="Close" onClick={onClose}><X size={18}/></button></div>
-      <div><label className="label">Lease</label><select className="field" required value={leaseId} onChange={e=>{setLeaseId(e.target.value);setRentOverride(null);setFinal("");}}><option value="">Choose a lease</option>{leases.filter(l=>l.status==="active").map(l=><option key={l.id} value={l.id}>{label(l)}</option>)}</select></div>
-      <div><label className="label">Move-out date</label><input className="field" type="date" required min={lease?.start_date} value={date} onChange={e=>{setDate(e.target.value);setRentOverride(null);setFinal("");}}/></div>
-      {lease&&<><div className="grid grid-cols-2 gap-3"><div><label className="label">Rent days</label><div className="field">{days}</div></div><div><label className="label">Rent for period (₹)</label><input className="field" type="number" min="0" step="0.01" required value={rent} onChange={e=>setRentOverride(e.target.value)}/></div></div>
-      <p className="text-xs text-[#78857c]">Default rent uses days from the start of the month or lease, on a 30-day basis. You can edit the amount.</p>
+      <div><label className="label">Lease</label><select className="field" required value={leaseId} onChange={e=>{setLeaseId(e.target.value);setDaysOverride(null);setFinal("");}}><option value="">Choose a lease</option>{leases.filter(l=>l.status==="active").map(l=><option key={l.id} value={l.id}>{label(l)}</option>)}</select></div>
+      <div><label className="label">Move-out date</label><input className="field" type="date" required min={lease?.start_date} value={date} onChange={e=>{setDate(e.target.value);setDaysOverride(null);setFinal("");}}/></div>
+      {lease&&<><div className="grid grid-cols-2 gap-3"><div><label className="label">Rent days</label><input className="field" type="number" min="1" max="31" step="1" required value={daysInput} onChange={e=>setDaysOverride(e.target.value)}/></div><div><label className="label">Rent for period (₹)</label><div className="field">{money(rent)}</div></div></div>
+      <p className="text-xs text-[#78857c]">Edit rent days to recalculate rent on a 30-day basis.</p>
       {billed>0&&<p className="text-xs text-[#a07330]">{money(billed)} rent is already billed this month. Saving adjusts that bill to the exit rent. Any excess payment becomes available credit.</p>}
       <div><label className="label">Final electricity meter reading</label><input className="field" type="number" min={Number(previous?.reading_value||0)} step="0.01" required value={final} onChange={e=>setFinal(e.target.value)}/><p className="mt-1 text-xs text-[#78857c]">{previous?"Previous reading "+previous.reading_value+" · "+money(rate)+"/unit":"No previous reading found."}</p></div>
       <div><label className="label">Damage / cleaning / other charges (₹)</label><input className="field" type="number" min="0" step="0.01" required value={other} onChange={e=>setOther(e.target.value)}/></div>
       <div><label className="label">Remark</label><textarea className="field" value={notes} onChange={e=>setNotes(e.target.value)}/></div>
-      {final!==""&&previous&&<div className="rounded-xl bg-[#f3f6f0] p-3 text-xs"><div className="font-bold">Settlement preview</div>{[["Additional rent",rentAdded],["Electricity",electric],["Other charges",Number(other)],["Existing unpaid charges",due],["Advance credit",Math.min(credit,due+rentAdded+electric+Number(other))],["Deposit held",held],["Deposit applied",Math.min(held,total)],["Refund due",Math.max(0,held-total)],["Remaining outstanding",Math.max(0,total-held)]].map(([k,v])=><div key={k} className="mt-2 flex justify-between"><span>{k}</span><strong>{money(Number(v))}</strong></div>)}</div>}</>}
+      {final!==""&&previous&&<div className="rounded-xl bg-[#f3f6f0] p-3 text-xs"><div className="font-bold">Settlement preview</div>{[["Rent",rentAdded],["Electricity",electric],["Other charges",Number(other)],["Previous due",due],["Previous balance",negative(Math.min(credit,due+rentAdded+electric+Number(other)))],["Deposit",negative(held)],["Final Due",round(total-held)]].map(([k,v])=><div key={k} className="mt-2 flex justify-between"><span>{k}</span><strong>{money(Number(v))}</strong></div>)}</div>}</>}
       {error&&<p role="alert" className="text-xs text-red-700">{error}</p>}
       <button className="btn-primary w-full" disabled={saving||!lease||!previous||final===""}>{saving?"Saving…":"Save settlement and close lease"}</button>
     </form></div>;
