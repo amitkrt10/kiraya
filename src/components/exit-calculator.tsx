@@ -14,7 +14,7 @@ const negative=(n:unknown)=>Number(n)>0?-Number(n):0;
 
 function lines(s:Row):[string,string][] {
   const rows:[string,string][]=[
-    ["Exit date",shortDate(s.exit_date)],["Rent days",String(s.days)],
+    ["Exit date",shortDate(s.exit_date)],
     ...(Number(s.rent_already_billed)>0?[["Rent already billed",money(s.rent_already_billed)] as [string,string]]:[]),
     ...(Number(s.rent_reduction)>0?[["Rent bill reduction",money(s.rent_reduction)] as [string,string]]:[]),
     ...(Number(s.rent_added)!==0?[["Rent",money(s.rent_added)] as [string,string]]:[]),
@@ -28,7 +28,8 @@ function lines(s:Row):[string,string][] {
   if(Number(s.advance_credit)!==0)rows.push(["Previous balance",money(negative(s.advance_credit))]);
   if(Number(s.deposit_held)!==0)rows.push(["Deposit",money(negative(s.deposit_held))]);
   const due=Number(s.outstanding)-Number(s.refund_due);
-  if(due!==0)rows.push(["Final Due",money(due)]);
+  if(due>0)rows.push(["Final Due",money(due)]);
+  if(due<0)rows.push(["Final Refund",money(-due)]);
   return rows;
 }
 
@@ -54,7 +55,6 @@ export function SettlementBreakdown({settlement:s,label,onClose,actions}:{settle
       <div className="flex justify-between gap-3"><div><h2 className="font-display text-lg font-extrabold">Exit settlement</h2><p className="mt-1 text-xs text-[#78857c]">{label}</p></div><button aria-label="Close settlement" onClick={onClose}><X size={18}/></button></div>
       <div className="mt-4 divide-y divide-[#e4eae2] rounded-lg border border-[#e4eae2]">{lines(s).map(([k,v])=><div key={k} className="flex justify-between gap-3 p-2.5 text-xs"><span>{k}</span><strong>{v}</strong></div>)}</div>
       {s.notes&&<p className="mt-3 text-xs">Remark · {s.notes}</p>}
-      <p className="mt-3 text-xs text-[#78857c]">A negative Final Due is a refund. Record the actual refund in Deposits.</p>
       <div className="mt-4 flex flex-wrap justify-end gap-2"><button className="btn-light" onClick={()=>void saveImage()}><Download size={15}/> Download image</button><button className="btn-primary" onClick={()=>void copy()}><Copy size={15}/> Copy as image</button></div>
       {actions&&<div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-[#e4eae2] pt-4">{actions}</div>}
       {message&&<p role="status" className="mt-2 text-xs">{message}</p>}
