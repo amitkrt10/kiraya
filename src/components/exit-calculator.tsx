@@ -104,7 +104,7 @@ export function ExitCalculator({leases,tenants,units,properties,readings,charges
   }
   return <div className="fixed inset-0 z-40 grid place-items-center bg-[#16251d]/45 p-4" onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}}>
     <form onSubmit={submit} className="max-h-[90vh] w-full max-w-[520px] space-y-4 overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl">
-      <div className="flex justify-between"><h2 className="font-display text-lg font-extrabold">Exit calculation</h2><button type="button" aria-label="Close" onClick={onClose}><X size={18}/></button></div>
+      <div className="flex justify-between"><h2 className="font-display text-lg font-extrabold">Move-out settlement</h2><button type="button" aria-label="Close" onClick={onClose}><X size={18}/></button></div>
       <div><label className="label">Lease</label><select className="field" required disabled={!!draft} value={leaseId} onChange={e=>{setLeaseId(e.target.value);setDaysOverride(null);setFinal("");}}><option value="">Choose a lease</option>{leases.filter(l=>l.status==="active").map(l=><option key={l.id} value={l.id}>{label(l)}</option>)}</select></div>
       <div><label className="label">Move-out date</label><input className="field" type="date" required min={lease?.start_date} value={date} onChange={e=>{setDate(e.target.value);setDaysOverride(null);setFinal("");}}/></div>
       {lease&&<><div className="grid grid-cols-2 gap-3"><div><label className="label">Rent days</label><input className="field" type="number" min="1" max="31" step="1" required value={daysInput} onChange={e=>setDaysOverride(e.target.value)}/></div><div><label className="label">Rent for period (₹)</label><div className="field">{money(rent)}</div></div></div>
