@@ -76,11 +76,12 @@ export function CombinedBillBreakdown({bills,readings,period}:{bills:Bill[];read
     if(!image)return;
     const a=document.createElement("a");a.href=image.url;a.download=`kiraya-bills-${period}.png`;a.click();setMessage("Image downloaded.");
   }
-  return <section className="border-t border-[#e5ebe3] p-5 sm:px-6">
-    <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-display text-sm font-extrabold">Billed image</h3>
-      <div className="flex flex-wrap gap-2"><button className="btn-light" disabled={!image} onClick={download}><Download size={15}/> Download image</button><button className="btn-primary" disabled={!image} onClick={()=>void copy()}><Copy size={15}/> Copy as image</button></div>
+  return <div>
+    {image&&<img className="mt-3 h-auto w-full rounded-xl" src={image.url} alt={`Billed charges and meter readings for ${period}`}/>}
+    <div className="mt-3 flex flex-wrap gap-2">
+      <button className="btn-light" disabled={!image} onClick={download}><Download size={15}/> Download image</button>
+      <button className="btn-primary" disabled={!image} onClick={()=>void copy()}><Copy size={15}/> Copy as image</button>
     </div>
-    {image&&<img className="mt-4 h-auto w-full rounded-xl" src={image.url} alt={`Billed charges and meter readings for ${period}`}/>}
     {message&&<p role="status" className="mt-2 text-xs text-[#65756b]">{message}</p>}
-  </section>;
+  </div>;
 }
