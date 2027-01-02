@@ -1,9 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { shortDate } from "@/lib/money";
-import { X } from "lucide-react";
+import { ChevronDown, X } from "lucide-react";
 import { CombinedBillBreakdown } from "@/components/combined-bill-breakdown";
 
 type Row = Record<string, any>;
@@ -25,6 +25,20 @@ export function MonthlyBilling({readings,leases,units,tenants,properties,charges
   const [full,setFull]=useState<string[]>([]);
   const [leaseFilter,setLeaseFilter]=useState<string[]>([]);
   const [historyMonth,setHistoryMonth]=useState("");
+  const leasePickerRef=useRef<HTMLDetailsElement>(null);
+  useEffect(()=>{
+    const closeOutside=(event:PointerEvent)=>{
+      const picker=leasePickerRef.current;
+      if(picker?.open&&event.target instanceof Node&&!picker.contains(event.target))picker.open=false;
+    };
+    const closeOnEscape=(event:KeyboardEvent)=>{
+      const picker=leasePickerRef.current;
+      if(event.key==="Escape"&&picker?.open){picker.open=false;picker.querySelector("summary")?.focus();}
+    };
+    document.addEventListener("pointerdown",closeOutside);
+    document.addEventListener("keydown",closeOnEscape);
+    return ()=>{document.removeEventListener("pointerdown",closeOutside);document.removeEventListener("keydown",closeOnEscape);};
+  },[]);
   const relevant=leases.filter(l=>["active","ended"].includes(l.status));
   const forMonth=(m:string)=>relevant.filter(l=>l.start_date<=lastDay(m)&&(!l.end_date||l.end_date>=`${m}-01`));
   const closingDate=(l:Row,m:string)=>l.end_date&&l.end_date<=lastDay(m)?l.end_date:`${shiftMonth(m,1)}-01`;
@@ -42,7 +56,9 @@ export function MonthlyBilling({readings,leases,units,tenants,properties,charges
   const unitLabel=(l:Row)=>units.find(u=>u.id===l.unit_id)?.label||"Unit";
   const propertyLabel=(l:Row)=>properties.find(p=>p.id===l.property_id)?.name||"Property";
   const tenantLabel=(l:Row)=>tenants.find(t=>t.id===l.tenant_id)?.name||"Tenant";
-  const leaseOptions=[...relevant].sort((a,b)=>String(tenantLabel(a)).localeCompare(String(tenantLabel(b)),"en",{numeric:true,sensitivity:"base"})||String(propertyLabel(a)).localeCompare(String(propertyLabel(b)),"en",{numeric:true,sensitivity:"base"})||String(unitLabel(a)).localeCompare(String(unitLabel(b)),"en",{numeric:true,sensitivity:"base"})||String(a.start_date).localeCompare(String(b.start_date)));
+  const compareLabel=(a:unknown,b:unknown)=>String(a).localeCompare(String(b),"en",{numeric:true,sensitivity:"base"});
+  const leaseOptions=[...relevant].sort((a,b)=>(a.status==="active"?0:1)-(b.status==="active"?0:1)
+    ||compareLabel(propertyLabel(a),propertyLabel(b))||compareLabel(unitLabel(a),unitLabel(b))||compareLabel(tenantLabel(a),tenantLabel(b)));
   const billedCharges=charges.filter(c=>["due","paid"].includes(c.status)&&c.period_start&&relevant.some(l=>l.id===c.lease_id));
   const historyMonths=Array.from(new Set(billedCharges.map(c=>String(c.period_start).slice(0,7)))).sort().reverse();
   const selectedMonth=historyMonth||historyMonths[0]||"";
@@ -142,13 +158,13 @@ export function MonthlyBilling({readings,leases,units,tenants,properties,charges
       <div className="flex flex-wrap items-start justify-between gap-4 p-5 sm:px-6">
         <div><h2 className="font-display text-base font-extrabold">Bills & electricity usage</h2><p className="mt-1 text-xs text-[#89938c]">Select leases to view billed amounts and combined monthly consumption.</p></div>
         <div className="grid w-full items-start gap-3 sm:w-auto sm:grid-cols-[minmax(260px,360px)_auto]">
-          <details className="min-w-0 text-xs">
-            <summary className="field w-full cursor-pointer list-none font-semibold">Leases · {leaseFilter.length? `${leaseFilter.length} selected`:"Select"}</summary>
-            <div className="mt-2 rounded-xl border border-[#dfe7dd] bg-white p-3">
+          <details ref={leasePickerRef} className="relative min-w-0 text-xs">
+            <summary className="field flex w-full cursor-pointer items-center justify-between gap-2 list-none font-semibold">Leases · {leaseFilter.length? `${leaseFilter.length} selected`:"Select"}<ChevronDown size={15}/></summary>
+            <div className="absolute left-0 top-full z-30 mt-1 w-full min-w-[min(260px,80vw)] rounded-xl border border-[#dfe7dd] bg-white p-3 shadow-lg">
               <div className="mb-2 flex justify-between gap-2"><button className="font-bold text-[#286848]" onClick={()=>{setLeaseFilter(leaseOptions.map(l=>String(l.id)));}}>Select all</button><button className="font-bold text-[#68756d]" onClick={()=>{setLeaseFilter([]);}}>Clear</button></div>
               <div className="max-h-48 overflow-y-auto overscroll-contain">{leaseOptions.map(l=><label key={l.id} className="flex cursor-pointer items-start gap-2 border-t border-[#edf0eb] py-2">
                 <input type="checkbox" className="mt-0.5 accent-[#287653]" checked={leaseFilter.includes(l.id)} onChange={e=>{setLeaseFilter(prev=>e.target.checked?[...prev,l.id]:prev.filter(id=>id!==l.id));}}/>
-                <span>{tenantLabel(l)} · {propertyLabel(l)} / {unitLabel(l)} · {shortDate(l.start_date)}</span>
+                <span>{tenantLabel(l)} · {propertyLabel(l)} / {unitLabel(l)} · {l.status==="active"?"Active":"Inactive"}</span>
               </label>)}
               {!leaseOptions.length&&<p>No leases available.</p>}</div>
             </div>
@@ -166,13 +182,11 @@ export function MonthlyBilling({readings,leases,units,tenants,properties,charges
           {!leaseFilter.length&&<p className="py-6 text-xs text-[#89938c]">Select one or more leases to view the billed image.</p>}
           {leaseFilter.length>0&&selectedMonth&&!combined.length&&<p className="py-6 text-xs text-[#89938c]">No bills for the selected leases in this month.</p>}
           {selectedMonth&&combined.length>0&&<CombinedBillBreakdown key={selectedMonth+leaseFilter.join(",")} bills={combined} readings={readings} period={selectedMonth}/>}
-          {selectedMonth&&combined.length>0&&combined.length<leaseFilter.length&&<p className="mt-2 text-xs text-[#89938c]">Leases without bills for this month are excluded from the image.</p>}
         </div>
         <div className="min-w-0 lg:border-l lg:border-[#e5ebe3] lg:pl-5">
           <h3 className="font-display text-sm font-extrabold">Monthly electricity consumption</h3>
-          <p className="mt-1 text-xs text-[#89938c]">Combined usage for selected leases, in kWh.</p>
           {selectedLeases.length?<>
-            <p className="mt-3 text-xs font-semibold text-[#526259]">{selectedLeases.length} {selectedLeases.length===1?"lease":"leases"} selected</p>
+            <p className="mt-1 text-xs text-[#89938c]">Combined usage for {[...new Set(selectedLeases.map(l=>String(unitLabel(l))))].join(", ")}</p>
             {graphData.length?<div className="mt-4 overflow-x-auto"><div className="flex min-w-max items-end gap-3 border-b border-[#e2e9e1] px-2 pb-2 pt-3">
               {graphData.map(d=><div key={d.month} className="flex w-[78px] flex-col items-center">
                 <div className="flex h-[180px] w-full flex-col items-center justify-end" title={d.value===null?"Reading pending":`${d.value} kWh${d.complete?"":" · partial readings"}`}>
