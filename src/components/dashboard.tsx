@@ -64,7 +64,7 @@ export default function Dashboard({ displayName, email }: { displayName: string;
   useEffect(() => { void refresh(); }, [refresh]);
 
   const props = rows.properties || [], units = rows.units || [], tenants = rows.tenants || [], leases = rows.leases || [];
-  const charges = rows.rent_charges || [], payments = (rows.payments || []).filter(p=>String(p.method||"").toLowerCase()!=="security deposit"), requests = rows.maintenance_requests || [];
+  const charges = rows.rent_charges || [], payments = rows.payments || [], requests = rows.maintenance_requests || [];
   const activeLeases = leases.filter(l=>l.status === "active");
   const greeting = new Intl.DateTimeFormat("en-IN",{weekday:"long",month:"long",day:"numeric"}).format(new Date());
 
@@ -193,10 +193,10 @@ export default function Dashboard({ displayName, email }: { displayName: string;
     setViewSettlement(null);await refresh();say("Lease closed and settlement applied.");
   }
   async function completeRefund(record:Row) {
-    if(!window.confirm("Confirm the refund has been paid? Any outstanding rent remains due."))return;
+    if(!window.confirm("Confirm the refund has been paid and mark the settlement complete?"))return;
     const {error}=await supabase.rpc("complete_exit_refund",{p_id:record.id});
     if(error){say(error.message);return;}
-    setViewSettlement(null);await refresh();say("Refund recorded.");
+    setViewSettlement(null);await refresh();say("Refund recorded and settlement completed.");
   }
   async function revoke(access:Row) {
     const response=await fetch(`/api/tenant-access/${access.id}/revoke`,{method:"POST"}); const result=await response.json();
@@ -250,7 +250,7 @@ export default function Dashboard({ displayName, email }: { displayName: string;
         {tab==="properties"&&<Properties properties={props} units={units} leases={leases} onAdd={()=>openModal("property")} onAddUnit={(p)=>openModal("unit-add",p)} onEditProperty={(p)=>openModal("property-edit",p)} onDeleteProperty={deleteProperty} onEditUnit={(u)=>openModal("unit-edit",u)} onDeleteUnit={deleteUnit} />}
         {tab==="tenants"&&<Tenants tenants={filtered(tenants,["name","email","phone"])} leases={leases} access={accessLinks} search={search} onSearch={setSearch} onAdd={()=>openModal("tenant")} onIssue={(tenant)=>openModal("access",tenant)} onEdit={t=>openModal("tenant-edit",t)} onRevoke={revoke} />}
         {tab==="leases"&&<Leases leases={filtered(leases.filter(l=>l.status!=="ended"),["status"])} tenants={tenants} properties={props} units={units} charges={charges} onAdd={()=>openModal("lease")} onEdit={l=>openModal("lease-edit",l)} onCharge={(l)=>{setTarget(l);setModal("charge");}} onExit={(l)=>openModal("exit",l)} />}
-        {tab==="payments"&&<Payments payments={payments} tenants={tenants} onAdd={()=>openModal("payment")} />}
+        {tab==="payments"&&<Payments payments={payments} tenants={tenants} leases={leases} onAdd={()=>openModal("payment")} />}
         {tab==="requests"&&<Requests requests={requests} tenants={tenants} onRefresh={refresh} say={say} />}
         {tab==="meters"&&<MonthlyBilling readings={rows.meter_readings||[]} leases={leases} units={units} tenants={tenants} properties={props} charges={charges} ownerId={ownerId} refresh={refresh} say={say} />}
         {tab==="deposits"&&<Deposits records={rows.deposit_transactions||[]} leases={leases} tenants={tenants} units={units} properties={props} onAdd={l=>openModal("deposit",l||null)} onEdit={r=>openModal("deposit-edit",r)} />}
@@ -327,7 +327,7 @@ function Tenants({tenants,leases,access,search,onSearch,onAdd,onIssue,onEdit,onR
 
 function Leases({leases,tenants,properties,units,charges,onAdd,onEdit,onCharge,onExit}:{leases:Row[];tenants:Row[];properties:Row[];units:Row[];charges:Row[];onAdd:()=>void;onEdit:(l:Row)=>void;onCharge:(l:Row)=>void;onExit:(l:Row)=>void}) {return <div className="space-y-3">{leases.map(l=>{const p=properties.find(v=>v.id===l.property_id),u=units.find(v=>v.id===l.unit_id),t=tenants.find(v=>v.id===l.tenant_id);const due=charges.filter(c=>c.lease_id===l.id&&c.status==="due").reduce((s,c)=>s+Math.max(0,Number(c.amount)-Number(c.paid_amount||0)),0);return <article className="surface flex flex-wrap items-center gap-4 p-5" key={l.id}><span className="grid h-11 w-11 place-items-center rounded-xl bg-[#edf2e9] text-[#3b7550]"><FileText size={19}/></span><div className="min-w-[160px] flex-1"><div className="text-sm font-bold">{t?.name||"Tenant"} <span className="font-normal text-[#abb2ac]">·</span> {p?.name||"Property"} / {u?.label||"Unit"}</div><div className="mt-1 text-[11px] text-[#89938c]">{shortDate(l.start_date)}{l.end_date?` — ${shortDate(l.end_date)}`:" — ongoing"} <span className="mx-1.5">·</span> {l.billing_day}th of each month</div></div><div className="min-w-[100px]"><div className="text-[10px] text-[#89938c]">Monthly rent</div><div className="mt-1 text-sm font-extrabold">{money(l.monthly_rent)}</div></div><div className="min-w-[90px]"><div className="text-[10px] text-[#89938c]">Outstanding</div><div className={`mt-1 text-sm font-bold ${due?"text-[#a37131]":"text-[#568267]"}`}>{money(due)}</div></div>{l.status==="active"&&<><button onClick={()=>onEdit(l)} className="btn-light"><Pencil size={14}/> Edit lease</button><button onClick={()=>onCharge(l)} className="btn-light"><Plus size={14}/> Add charge</button><button onClick={()=>onExit(l)} className="btn-light">Record move-out</button></>}<span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${l.status==="active"?"bg-[#eaf4ec] text-[#36764e]":"bg-[#f2f4f1] text-[#78847c]"}`}>{l.status}</span></article>})}{leases.length===0&&<Empty label="Create a lease to start tracking rent" action="New lease" onClick={onAdd}/>}</div>; }
 
-function Payments({payments,tenants,onAdd}:{payments:Row[];tenants:Row[];onAdd:()=>void}) {
+function Payments({payments,tenants,leases,onAdd}:{payments:Row[];tenants:Row[];leases:Row[];onAdd:()=>void}) {
   const now=new Date();
   const monthStart=(offset:number)=>new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+offset,1)).toISOString().slice(0,10);
   const start=monthStart(-1),end=monthStart(1);
@@ -343,8 +343,8 @@ function Payments({payments,tenants,onAdd}:{payments:Row[];tenants:Row[];onAdd:(
     <section className="surface overflow-hidden">
       <div className="px-6 py-4"><h2 className="font-display text-sm font-extrabold">Recent payments</h2><p className="mt-1 text-xs text-[#89938c]">Current and previous month</p></div>
       {recent.length?<div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left">
-        <thead className="border-y border-[#eff1ed] bg-[#fafbf9] text-[10px] font-semibold uppercase tracking-[.08em] text-[#99a29b]"><tr><th className="px-6 py-3">Tenant</th><th className="px-4 py-3">Date</th><th className="px-4 py-3">Method / reference</th><th className="px-6 py-3 text-right">Amount</th></tr></thead>
-        <tbody>{recent.map(p=><tr key={p.id} className="border-b border-[#f1f2ef] last:border-0"><td className="px-6 py-4 text-xs font-semibold">{tenantName(tenants,p.tenant_id)}</td><td className="px-4 py-4 text-xs text-[#78857c]">{shortDate(p.paid_on)}</td><td className="px-4 py-4 text-xs text-[#78857c]">{p.method}{p.reference?` · ${p.reference}`:""}</td><td className="px-6 py-4 text-right text-xs font-bold text-[#2d7250]">{money(p.amount)}</td></tr>)}</tbody>
+        <thead className="border-y border-[#eff1ed] bg-[#fafbf9] text-[10px] font-semibold uppercase tracking-[.08em] text-[#99a29b]"><tr><th className="px-6 py-3">Tenant</th><th className="px-4 py-3">Date</th><th className="px-4 py-3">Method / reference</th><th className="px-4 py-3">Lease</th><th className="px-6 py-3 text-right">Amount</th></tr></thead>
+        <tbody>{recent.map(p=>{const deposit=String(p.method).toLowerCase()==="security deposit",lease=leases.find(l=>l.id===p.lease_id);return <tr key={p.id} className="border-b border-[#f1f2ef] last:border-0"><td className="px-6 py-4 text-xs font-semibold">{tenantName(tenants,p.tenant_id)}{deposit&&<div className="mt-1 font-normal text-[#78857c]">Deposit adjustment</div>}</td><td className="px-4 py-4 text-xs text-[#78857c]">{shortDate(p.paid_on)}</td><td className="px-4 py-4 text-xs text-[#78857c]">{deposit?"—":p.method}{!deposit&&p.reference?` · ${p.reference}`:""}</td><td className="px-4 py-4 text-xs text-[#78857c]">{lease?.status==="ended"?"Lease ended":lease?.status==="active"?"Active lease":"—"}</td><td className="px-6 py-4 text-right text-xs font-bold text-[#2d7250]">{money(p.amount)}</td></tr>})}</tbody>
       </table></div>:<Empty label="No payments recorded in the current or previous month" action="Record a payment" onClick={onAdd}/>}
     </section>
   </>;

@@ -26,9 +26,10 @@ function lines(s:Row):[string,string][] {
     ...(Number(s.other_charges)!==0?[["Damage / cleaning / other",money(s.other_charges)] as [string,string]]:[]),
   ];
   if(Number(s.advance_credit)!==0)rows.push(["Previous balance",money(negative(s.advance_credit))]);
-  if(Number(s.deposit_applied)!==0)rows.push(["Deposit",money(negative(s.deposit_applied))]);
-  if(Number(s.outstanding)>0)rows.push(["Final Due",money(s.outstanding)]);
-  if(Number(s.refund_due)>0)rows.push(["Final Refund",money(s.refund_due)]);
+  if(Number(s.deposit_held)!==0)rows.push(["Deposit",money(negative(s.deposit_held))]);
+  const due=Number(s.outstanding)-Number(s.refund_due);
+  if(due>0)rows.push(["Final Due",money(due)]);
+  if(due<0)rows.push(["Final Refund",money(-due)]);
   return rows;
 }
 
@@ -86,32 +87,14 @@ export function ExitCalculator({leases,tenants,units,properties,readings,charges
   const paidExcess=Math.max(0,paidRent-Number(rent));
   const due=leaseCharges.filter(c=>c.status==="due").reduce((s,c)=>s+Math.max(0,Number(c.amount)-Number(c.paid_amount)),0)-Math.max(0,reduction-paidExcess);
   const held=Math.max(0,deposits.filter(d=>d.lease_id===leaseId).reduce((s,d)=>s+(d.transaction_type==="received"?1:-1)*Number(d.amount),0));
-  const credit=Math.max(0,payments.filter(p=>p.lease_id===leaseId&&String(p.method).toLowerCase()!=="security deposit").reduce((s,p)=>s+Number(p.amount),0)-leaseCharges.reduce((s,c)=>s+Number(c.paid_amount||0)-Number(c.deposit_applied||0),0)+paidExcess);
+  const credit=Math.max(0,payments.filter(p=>p.lease_id===leaseId).reduce((s,p)=>s+Number(p.amount),0)-leaseCharges.reduce((s,c)=>s+Number(c.paid_amount||0),0)+paidExcess);
   const rentAdded=Math.max(0,Number(rent)-billed),electric=round(Math.max(0,Number(final)-Number(previous?.reading_value||0))*rate);
   const total=Math.max(0,round(due+rentAdded+electric+Number(other)-credit));
   const appliedCredit=Math.min(credit,due+rentAdded+electric+Number(other));
-  // Match the ledger's credit order before excluding exit-month rent from deposit use.
-  const month=date.slice(0,7);
-  const allocation=leaseCharges.map(c=>{
-    const currentRent=c.label==="Rent"&&String(c.period_start).slice(0,7)===month;
-    const amount=currentRent?Math.min(Number(c.amount),rent):Number(c.amount);
-    return {period:String(c.period_start).slice(0,7),label:String(c.label),balance:Math.max(0,amount-Number(c.paid_amount||0))};
-  });
-  if(rentAdded>0)allocation.push({period:month,label:billed>0?"Exit rent":"Rent",balance:rentAdded});
-  if(electric>0)allocation.push({period:month,label:"Exit electricity",balance:electric});
-  if(Number(other)>0)allocation.push({period:month,label:"Exit deductions",balance:Number(other)});
-  allocation.sort((a,b)=>a.period.localeCompare(b.period)||(a.label==="Rent"?0:1)-(b.label==="Rent"?0:1)||a.label.localeCompare(b.label));
-  let remainingCredit=credit;
-  const eligible=allocation.reduce((sum,c)=>{
-    const used=Math.min(remainingCredit,c.balance);remainingCredit-=used;
-    return sum+(c.period===month&&["Rent","Exit rent"].includes(c.label)?0:c.balance-used);
-  },0);
-  const depositApplied=Math.min(held,Math.max(0,round(eligible)));
-  const refundDue=round(held-depositApplied),outstanding=round(total-depositApplied);
   const snapshot={exit_date:date,days,rent,rent_already_billed:billed,rent_reduction:reduction,rent_added:rentAdded,
     previous_due:due,previous_reading:Number(previous?.reading_value||0),final_reading:Number(final),
     electricity_rate:rate,electricity:electric,other_charges:Number(other),advance_credit:appliedCredit,
-    deposit_held:held,deposit_applied:depositApplied,refund_due:refundDue,outstanding,notes};
+    deposit_held:held,deposit_applied:Math.min(held,total),refund_due:Math.max(0,held-total),outstanding:Math.max(0,total-held),notes};
   async function submit(e:React.FormEvent<HTMLFormElement>){e.preventDefault();setError("");
     if(!lease||!previous||final===""||Number(final)<Number(previous.reading_value)||!Number.isInteger(days)||days<1||days>31){setError("Enter valid rent days and a final reading.");return;}
     setSaving(true);
@@ -130,7 +113,7 @@ export function ExitCalculator({leases,tenants,units,properties,readings,charges
       <div><label className="label">Final electricity meter reading</label><input className="field" type="number" min={Number(previous?.reading_value||0)} step="0.01" required value={final} onChange={e=>setFinal(e.target.value)}/><p className="mt-1 text-xs text-[#78857c]">{previous?"Previous reading "+previous.reading_value+" · "+money(rate)+"/unit":"No previous reading found."}</p></div>
       <div><label className="label">Damage / cleaning / other charges (₹)</label><input className="field" type="number" min="0" step="0.01" required value={other} onChange={e=>setOther(e.target.value)}/></div>
       <div><label className="label">Remark</label><textarea className="field" value={notes} onChange={e=>setNotes(e.target.value)}/></div>
-      {final!==""&&previous&&<div className="rounded-xl bg-[#f3f6f0] p-3 text-xs"><div className="font-bold">Settlement preview</div>{[["Rent",rentAdded],["Electricity",electric],["Other charges",Number(other)],["Previous due",due],["Previous balance",negative(appliedCredit)],["Deposit",negative(depositApplied)],["Final Due",outstanding],["Final Refund",refundDue]].filter(([,v])=>Number(v)!==0).map(([k,v])=><div key={k} className="mt-2 flex justify-between"><span>{k}</span><strong>{money(Number(v))}</strong></div>)}</div>}</>}
+      {final!==""&&previous&&<div className="rounded-xl bg-[#f3f6f0] p-3 text-xs"><div className="font-bold">Settlement preview</div>{[["Rent",rentAdded],["Electricity",electric],["Other charges",Number(other)],["Previous due",due],["Previous balance",negative(appliedCredit)],["Deposit",negative(held)],["Final Due",round(total-held)]].filter(([,v])=>Number(v)!==0).map(([k,v])=><div key={k} className="mt-2 flex justify-between"><span>{k}</span><strong>{money(Number(v))}</strong></div>)}</div>}</>}
       {error&&<p role="alert" className="text-xs text-red-700">{error}</p>}
       <button className="btn-primary w-full" disabled={saving||!lease||!previous||final===""}>{saving?"Saving…":"Save settlement"}</button>
     </form></div>;
