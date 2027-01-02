@@ -396,7 +396,7 @@ function Deposits({records,leases,tenants,units,properties,onAdd,onEdit}:{record
     const entries=records.filter(r=>r.lease_id===l.id);
     const received=entries.filter(r=>r.transaction_type==="received").reduce((s,r)=>s+Number(r.amount),0);
     return {lease:l,received,remaining:Math.max(0,Number(l.deposit_amount||0)-received)};
-  }).filter(x=>x.lease.status==="active"||Number(x.lease.deposit_amount)>0||x.received>0);
+  }).filter(x=>x.lease.status==="active");
   const label=(l:Row)=>`${tenantName(tenants,l.tenant_id)} · ${properties.find(p=>p.id===l.property_id)?.name||"Property"} / ${units.find(u=>u.id===l.unit_id)?.label||"Unit"}`;
   return <><div className="surface mb-4 flex items-center justify-between p-5"><div><div className="text-xs text-[#89938c]">Held security deposits</div><div className="mt-1 font-display text-2xl font-extrabold">{money(held)}</div></div><ShieldCheck className="text-[#538168]"/></div>
     <section className="surface mb-4 p-5"><h2 className="font-display text-base font-extrabold">Deposit by lease</h2><p className="mt-1 text-xs text-[#89938c]">Track the agreed amount and each installment received.</p>
