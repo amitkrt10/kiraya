@@ -41,7 +41,7 @@ export function Reports({leases,units,properties,tenants,charges,payments,deposi
   const scopedLeases=leases.filter(l=>l.property_id===property&&["active","ended"].includes(l.status))
     .sort((a,b)=>(a.status==="active"?0:1)-(b.status==="active"?0:1)||compare(unitLabel(a),unitLabel(b))||compare(tenantLabel(a),tenantLabel(b)));
   const selected=scopedLeases.find(l=>l.id===lease);
-  const billHeaders=["Date","Bill month","Bills","Payments","Payment method","Dues"];
+  const billHeaders=["Date","Bill month","Bills","Payments","Method","Dues"];
   const meterHeaders=["Month","Reading","Consumption (kWh)"];
   const events:{date:string;period:string;bill:number;payment:number;method:string;order:number}[]=[];
   if(selected){
@@ -50,7 +50,7 @@ export function Reports({leases,units,properties,tenants,charges,payments,deposi
     const exitDeductions=deposits.filter(d=>d.lease_id===lease&&d.transaction_type==="deduction"&&
       String(d.notes||"").trim().toLowerCase()==="applied to exit settlement"&&d.transaction_date);
     let duplicateApplied=exitDeductions.reduce((sum,d)=>sum+Number(d.amount||0),0);
-    const billDates=new Map<string,{date:string;period:string;amount:number;deposit:number}>();
+    const billDates=new Map<string,{date:string;period:string;amount:number;deposit:number;final:boolean}>();
     const leaseCharges=charges.filter(c=>c.lease_id===lease&&["due","paid"].includes(c.status))
       .sort((a,b)=>String(a.period_start).localeCompare(String(b.period_start)));
     for(const c of leaseCharges){
@@ -62,14 +62,14 @@ export function Reports({leases,units,properties,tenants,charges,payments,deposi
         (!!selected.end_date&&c.period_end===selected.end_date&&c.due_date===selected.end_date);
       const date=exitCharge?String(c.due_date||c.period_end||nextMonth).slice(0,10):nextMonth;
       const key=`${date}-${period}`;
-      const group=billDates.get(key)||{date,period,amount:0,deposit:0};
+      const group=billDates.get(key)||{date,period,amount:0,deposit:0,final:false};
       const applied=Number(c.deposit_applied||0);
       const overlap=Math.min(applied,duplicateApplied);
       duplicateApplied-=overlap;
-      group.amount+=Number(c.amount||0);group.deposit+=applied-overlap;billDates.set(key,group);
+      group.final=group.final||exitCharge;group.amount+=Number(c.amount||0);group.deposit+=applied-overlap;billDates.set(key,group);
     }
     for(const g of billDates.values()){
-      events.push({date:g.date,period:g.period,bill:g.amount,payment:0,method:"—",order:0});
+      events.push({date:g.date,period:g.period,bill:g.amount,payment:0,method:g.final?"Final bill":"—",order:0});
       if(g.deposit>0)events.push({date:g.date,period:"",bill:0,payment:g.deposit,method:"Deposit applied",order:1});
     }
     for(const d of exitDeductions){
