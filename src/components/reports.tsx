@@ -2,111 +2,115 @@
 
 import { useState } from "react";
 import { Download } from "lucide-react";
-import { money, shortDate } from "@/lib/money";
 
 type Row=Record<string,any>;
+type Cell=string|number;
 const monthOf=(value:unknown)=>String(value||"").slice(0,7);
-const monthLabel=(m:string)=>new Intl.DateTimeFormat("en-IN",{month:"short",year:"numeric"}).format(new Date(`${m}-01T00:00:00`));
 const csvCell=(value:unknown)=>{
   let s=String(value??"");
   if(/^[=+@\t\r]/.test(s))s="'"+s;
   return '"'+s.replace(/"/g,'""')+'"';
 };
-function downloadCsv(name:string,headers:string[],rows:(string|number)[][]){
+function downloadCsv(name:string,headers:string[],rows:Cell[][]){
   const blob=new Blob(["\ufeff"+[headers,...rows].map(r=>r.map(csvCell).join(",")).join("\r\n")],{type:"text/csv;charset=utf-8"});
   const url=URL.createObjectURL(blob),a=document.createElement("a");
   a.href=url;a.download=name;a.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-function StatementTable({headers,rows,empty}:{headers:string[];rows:(string|number)[][];empty:string}){
+function StatementTable({headers,rows,footer,empty}:{headers:string[];rows:Cell[][];footer?:Cell[];empty:string}){
   if(!rows.length)return <p className="p-6 text-xs text-[#89938c]">{empty}</p>;
   return <div className="overflow-x-auto"><table className="w-full min-w-max text-left">
-    <thead className="border-y border-[#eff1ed] bg-[#fafbf9] text-[10px] font-bold uppercase tracking-wide text-[#89938c]">
+    <thead className="border-y border-[#dce5dc] bg-[#eaf2ec] text-[10px] font-bold uppercase tracking-wide text-[#526b5a]">
       <tr>{headers.map(h=><th key={h} className="px-4 py-3">{h}</th>)}</tr>
     </thead>
-    <tbody>{rows.map((r,i)=><tr key={i} className="border-b border-[#edf0eb] text-xs last:border-0">
-      {r.map((v,j)=><td key={j} className="px-4 py-3 text-[#526259]">{v}</td>)}
+    <tbody>{rows.map((r,i)=><tr key={i} className="border-b border-[#edf0eb] text-xs">
+      {r.map((v,j)=><td key={j} className={`px-4 py-3 ${j===0?"font-semibold text-[#355b45]":"text-[#526259]"}`}>{typeof v==="number"?v.toLocaleString("en-IN",{maximumFractionDigits:2}):v}</td>)}
     </tr>)}</tbody>
+    {footer&&<tfoot className="bg-[#eaf2ec] text-xs font-bold text-[#28563d]"><tr>{footer.map((v,j)=><td key={j} className="px-4 py-3">{typeof v==="number"?v.toLocaleString("en-IN",{maximumFractionDigits:2}):v}</td>)}</tr></tfoot>}
   </table></div>;
 }
+
 export function Reports({leases,units,properties,tenants,charges,payments,readings}:{
   leases:Row[];units:Row[];properties:Row[];tenants:Row[];charges:Row[];payments:Row[];readings:Row[];
 }){
   const [report,setReport]=useState<"bills"|"meters">("bills");
   const [property,setProperty]=useState("");
   const [lease,setLease]=useState("");
-  const [month,setMonth]=useState("");
-  const leaseLabel=(l:Row)=>[tenants.find(t=>t.id===l.tenant_id)?.name||"Tenant",
-    properties.find(p=>p.id===l.property_id)?.name||"Property",units.find(u=>u.id===l.unit_id)?.label||"Unit"].join(" · ");
-  const scopedLeases=leases.filter(l=>!property||l.property_id===property).sort((a,b)=>leaseLabel(a).localeCompare(leaseLabel(b),"en",{numeric:true}));
-  const allowed=new Set(scopedLeases.filter(l=>!lease||l.id===lease).map(l=>l.id));
-  const labelFor=(id:string)=>{const l=leases.find(x=>x.id===id);return l?leaseLabel(l):"Unknown lease";};
-  const billMap=new Map<string,{leaseId:string;period:string;items:Row[]}>();
-  for(const c of charges){
-    const period=monthOf(c.period_start);
-    if(!allowed.has(c.lease_id)||!["due","paid"].includes(c.status)||!period||(month&&period!==month))continue;
-    const key=`${c.lease_id}-${period}`;
-    const group: {leaseId:string;period:string;items:Row[]}=billMap.get(key)||{leaseId:c.lease_id,period,items:[]};
-    group.items.push(c);billMap.set(key,group);
+  const unitLabel=(l:Row)=>String(units.find(u=>u.id===l.unit_id)?.label||"Unit");
+  const tenantLabel=(l:Row)=>String(tenants.find(t=>t.id===l.tenant_id)?.name||"Tenant");
+  const compare=(a:string,b:string)=>a.localeCompare(b,"en",{numeric:true,sensitivity:"base"});
+  const scopedLeases=leases.filter(l=>l.property_id===property&&["active","ended"].includes(l.status))
+    .sort((a,b)=>(a.status==="active"?0:1)-(b.status==="active"?0:1)||compare(unitLabel(a),unitLabel(b))||compare(tenantLabel(a),tenantLabel(b)));
+  const selected=scopedLeases.find(l=>l.id===lease);
+  const billHeaders=["Date","Bills","Payments","Payment method","Dues"];
+  const meterHeaders=["Month","Reading","Consumption (kWh)"];
+  const events:{date:string;bill:number;payment:number;method:string;order:number}[]=[];
+  if(selected){
+    const billDates=new Map<string,{amount:number;deposit:number}>();
+    for(const c of charges.filter(c=>c.lease_id===lease&&["due","paid"].includes(c.status))){
+      const date=String(c.period_start||"").slice(0,10);
+      if(!date)continue;
+      const group=billDates.get(date)||{amount:0,deposit:0};
+      group.amount+=Number(c.amount||0);group.deposit+=Number(c.deposit_applied||0);billDates.set(date,group);
+    }
+    for(const [date,g] of billDates){
+      events.push({date,bill:g.amount,payment:0,method:"—",order:0});
+      if(g.deposit>0)events.push({date,bill:0,payment:g.deposit,method:"Deposit applied",order:1});
+    }
+    for(const p of payments.filter(p=>p.lease_id===lease&&String(p.method).toLowerCase()!=="security deposit")){
+      if(p.paid_on)events.push({date:String(p.paid_on).slice(0,10),bill:0,payment:Number(p.amount||0),method:String(p.method||"—"),order:2});
+    }
   }
-  const billRows=[...billMap.values()].sort((a,b)=>b.period.localeCompare(a.period)||labelFor(a.leaseId).localeCompare(labelFor(b.leaseId))).map(g=>{
-    const billed=g.items.reduce((s,c)=>s+Number(c.amount||0),0);
-    const paid=g.items.reduce((s,c)=>s+Number(c.paid_amount||0),0);
-    const credit=g.items.reduce((s,c)=>s+Number(c.credit_applied||0),0);
-    const deposit=g.items.reduce((s,c)=>s+Number(c.deposit_applied||0),0);
-    return [monthLabel(g.period),labelFor(g.leaseId),money(billed),money(Math.max(0,paid-credit-deposit)),money(credit),money(deposit),money(Math.max(0,billed-paid))];
+  events.sort((a,b)=>a.date.localeCompare(b.date)||a.order-b.order);
+  let balance=0,totalBills=0,totalPayments=0;
+  const billRows:Cell[][]=events.map(e=>{
+    totalBills+=e.bill;totalPayments+=e.payment;balance=Math.round((balance+e.bill-e.payment)*100)/100;
+    return [e.date,e.bill||"—",e.payment||"—",e.method,balance||"—"];
   });
-  const paymentRows=payments.filter(p=>(allowed.has(p.lease_id)||(!p.lease_id&&!property&&!lease))&&String(p.method).toLowerCase()!=="security deposit"&&(!month||monthOf(p.paid_on)===month))
-    .sort((a,b)=>String(b.paid_on).localeCompare(String(a.paid_on))).map(p=>[shortDate(p.paid_on),p.lease_id?labelFor(p.lease_id):`${tenants.find(t=>t.id===p.tenant_id)?.name||"Tenant"} · No lease`,p.method||"—",p.reference||"—",money(Number(p.amount||0))]);
-  const meterRows=readings.filter(r=>allowed.has(r.lease_id)&&r.reading_type==="Electricity"&&!r.is_move_in&&(!month||monthOf(r.billing_period)===month))
-    .sort((a,b)=>String(b.billing_period).localeCompare(String(a.billing_period))||labelFor(a.lease_id).localeCompare(labelFor(b.lease_id))).map(r=>{
-      const l=leases.find(x=>x.id===r.lease_id),period=monthOf(r.billing_period);
-      const start=readings.find(x=>x.lease_id===r.lease_id&&x.reading_type==="Electricity"&&
-        (monthOf(l?.start_date)===period?x.is_move_in&&x.reading_date===l?.start_date:!x.is_move_in&&x.reading_date===`${period}-01`));
+  const meterRows:Cell[][]=[];
+  if(selected){
+    const records=readings.filter(r=>r.lease_id===lease&&r.reading_type==="Electricity")
+      .sort((a,b)=>String(a.reading_date).localeCompare(String(b.reading_date))||Number(!!b.is_move_in)-Number(!!a.is_move_in));
+    for(const r of records){
+      if(r.is_move_in){meterRows.push([`Initial · ${String(r.reading_date).slice(0,10)}`,Number(r.reading_value),0]);continue;}
+      const period=monthOf(r.billing_period);
+      if(!period)continue;
+      const start=readings.find(x=>x.lease_id===lease&&x.reading_type==="Electricity"&&
+        (monthOf(selected.start_date)===period?x.is_move_in&&x.reading_date===selected.start_date:!x.is_move_in&&x.reading_date===`${period}-01`));
       const usage=start?Number(r.reading_value)-Number(start.reading_value):null;
-      return [period?monthLabel(period):"—",labelFor(r.lease_id),start?Number(start.reading_value):"—",Number(r.reading_value),usage!==null&&usage>=0?usage:"—",shortDate(r.reading_date)];
-    });
-  const billHeaders=["Bill month","Lease","Billed","Payment applied","Credit applied","Deposit applied","Outstanding"];
-  const paymentHeaders=["Payment date","Lease","Method","Reference","Amount"];
-  const meterHeaders=["Billing month","Lease","Starting reading","Closing reading","Consumption (kWh)","Reading date"];
+      meterRows.push([period.replace("-","/"),Number(r.reading_value),usage!==null&&usage>=0?usage:"—"]);
+    }
+  }
+  const isBills=report==="bills";
+  const headers=isBills?billHeaders:meterHeaders,rows=isBills?billRows:meterRows;
+  const footer:Cell[]|undefined=isBills&&billRows.length?["Total",totalBills,totalPayments,"",balance]:undefined;
   return <div className="space-y-5">
     <section className="surface p-5">
       <div className="flex flex-wrap gap-2">
-        <button className={report==="bills"?"btn-primary":"btn-light"} onClick={()=>setReport("bills")}>Bill payment statement</button>
-        <button className={report==="meters"?"btn-primary":"btn-light"} onClick={()=>setReport("meters")}>Meter reading statement</button>
+        <button className={isBills?"btn-primary":"btn-light"} onClick={()=>setReport("bills")}>Bill payment statement</button>
+        <button className={!isBills?"btn-primary":"btn-light"} onClick={()=>setReport("meters")}>Meter reading statement</button>
       </div>
-      <div className="mt-4 grid gap-3 sm:grid-cols-3">
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
         <label className="text-xs font-semibold text-[#68756d]">Property
           <select className="field mt-1" value={property} onChange={e=>{setProperty(e.target.value);setLease("");}}>
-            <option value="">All properties</option>{[...properties].sort((a,b)=>String(a.name).localeCompare(String(b.name))).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+            <option value="">Select a property</option>{[...properties].sort((a,b)=>compare(String(a.name),String(b.name))).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         </label>
         <label className="text-xs font-semibold text-[#68756d]">Lease
-          <select className="field mt-1" value={lease} onChange={e=>setLease(e.target.value)}>
-            <option value="">All leases</option>{scopedLeases.map(l=><option key={l.id} value={l.id}>{leaseLabel(l)}</option>)}
+          <select className="field mt-1" value={lease} disabled={!property} onChange={e=>setLease(e.target.value)}>
+            <option value="">Select a lease</option>{scopedLeases.map(l=><option key={l.id} value={l.id}>{l.status==="active"?"Active":"Inactive"} · {unitLabel(l)} · {tenantLabel(l)}</option>)}
           </select>
-        </label>
-        <label className="text-xs font-semibold text-[#68756d]">Month
-          <input className="field mt-1" type="month" value={month} onChange={e=>setMonth(e.target.value)}/>
-          {month&&<button className="mt-1 text-[#286848] underline" onClick={()=>setMonth("")}>Clear month</button>}
         </label>
       </div>
     </section>
-    {report==="bills"?<>
+    {!selected?<p className="surface p-6 text-xs text-[#89938c]">Select a property and lease to view the statement since inception.</p>:
       <section className="surface overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2 p-5"><h2 className="font-display text-base font-extrabold">Bill payment statement</h2>
-          <button className="btn-light" onClick={()=>downloadCsv("kiraya-bill-statement.csv",billHeaders,billRows)} disabled={!billRows.length}><Download size={15}/> CSV</button></div>
-        <StatementTable headers={billHeaders} rows={billRows} empty="No bills match these filters."/>
-      </section>
-      <section className="surface overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2 p-5"><div><h2 className="font-display text-base font-extrabold">Payments received</h2>
-          <p className="mt-1 text-xs text-[#89938c]">Filtered by payment date.</p></div>
-          <button className="btn-light" disabled={!paymentRows.length} onClick={()=>downloadCsv("kiraya-payments.csv",paymentHeaders,paymentRows)}><Download size={15}/> CSV</button></div>
-        <StatementTable headers={paymentHeaders} rows={paymentRows} empty="No payments match these filters."/>
-      </section>
-    </>:<section className="surface overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 p-5"><h2 className="font-display text-base font-extrabold">Meter reading statement</h2>
-        <button className="btn-light" disabled={!meterRows.length} onClick={()=>downloadCsv("kiraya-meter-statement.csv",meterHeaders,meterRows)}><Download size={15}/> CSV</button></div>
-      <StatementTable headers={meterHeaders} rows={meterRows} empty="No closing readings match these filters."/>
-    </section>}
+        <div className="flex flex-wrap items-center justify-between gap-2 p-5">
+          <div><h2 className="font-display text-base font-extrabold">{isBills?"Bill payment statement":"Meter reading statement"}</h2>
+            <p className="mt-1 text-xs text-[#89938c]">{tenantLabel(selected)} · {properties.find(p=>p.id===property)?.name} / {unitLabel(selected)} · Since inception</p></div>
+          <button className="btn-light" disabled={!rows.length} onClick={()=>downloadCsv(`kiraya-${isBills?"bill-payment":"meter"}-statement.csv`,headers,footer?[...rows,footer]:rows)}><Download size={15}/> CSV</button>
+        </div>
+        <StatementTable headers={headers} rows={rows} footer={footer} empty={isBills?"No bills or payments recorded for this lease.":"No meter readings recorded for this lease."}/>
+        {isBills&&<p className="p-4 text-xs text-[#89938c]">Dues are the running balance. A negative balance indicates an advance.</p>}
+      </section>}
   </div>;
 }
