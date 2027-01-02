@@ -333,13 +333,7 @@ function Payments({payments,tenants,leases,onAdd}:{payments:Row[];tenants:Row[];
   const start=monthStart(-1),end=monthStart(1);
   const recent=payments.filter(p=>String(p.paid_on)>=start&&String(p.paid_on)<end)
     .sort((a,b)=>String(b.paid_on).localeCompare(String(a.paid_on))||String(b.created_at).localeCompare(String(a.created_at)));
-  const total=recent.reduce((sum,p)=>sum+Number(p.amount||0),0);
   return <>
-    <div className="mb-4 grid gap-4 sm:grid-cols-3">
-      <div className="surface p-5"><div className="text-xs text-[#89938c]">Total recorded</div><div className="mt-2 font-display text-2xl font-extrabold">{money(total)}</div></div>
-      <div className="surface p-5"><div className="text-xs text-[#89938c]">Transactions</div><div className="mt-2 font-display text-2xl font-extrabold">{recent.length}</div></div>
-      <div className="surface p-5"><div className="text-xs text-[#89938c]">Latest payment</div><div className="mt-2 font-display text-lg font-extrabold">{shortDate(recent[0]?.paid_on)}</div></div>
-    </div>
     <section className="surface overflow-hidden">
       <div className="px-6 py-4"><h2 className="font-display text-sm font-extrabold">Recent payments</h2><p className="mt-1 text-xs text-[#89938c]">Current and previous month</p></div>
       {recent.length?<div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left">
