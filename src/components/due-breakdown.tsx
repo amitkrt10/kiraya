@@ -20,8 +20,10 @@ export function DueBreakdown({tenant,unit,property,lease,charges,readings,billPe
   const lines=[...grouped.entries()].sort((a,b)=>["Rent","Electricity","Maintenance"].indexOf(a[0])-["Rent","Electricity","Maintenance"].indexOf(b[0]));
   const credit=current.reduce((sum,c)=>sum+Number(c.credit_applied||0),0);
   if(credit>0)lines.push(["Previous Balance",-credit]);
-  const paid= billPeriod?current.reduce((sum,c)=>sum+Math.max(0,Number(c.paid_amount||0)-Number(c.credit_applied||0)),0):0;
+  const deposit= billPeriod?current.reduce((sum,c)=>sum+Number(c.deposit_applied||0),0):0;
+  const paid= billPeriod?current.reduce((sum,c)=>sum+Math.max(0,Number(c.paid_amount||0)-Number(c.credit_applied||0)-Number(c.deposit_applied||0)),0):0;
   if(paid>0)lines.push(["Payments applied",-paid]);
+  if(deposit>0)lines.push(["Deposit applied",-deposit]);
   if(previous>0)lines.push(["Previous due",previous]);
   const total=unpaid.filter(c=>String(c.period_start).slice(0,7)<=period).reduce((sum,c)=>sum+dueBalance(c),0);
   const meter=readings.find(r=>r.lease_id===lease.id&&r.reading_type==="Electricity"&&!r.is_move_in&&String(r.billing_period).slice(0,7)===period);

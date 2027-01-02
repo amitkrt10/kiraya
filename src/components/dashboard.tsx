@@ -64,7 +64,7 @@ export default function Dashboard({ displayName, email }: { displayName: string;
   useEffect(() => { void refresh(); }, [refresh]);
 
   const props = rows.properties || [], units = rows.units || [], tenants = rows.tenants || [], leases = rows.leases || [];
-  const charges = rows.rent_charges || [], payments = rows.payments || [], requests = rows.maintenance_requests || [];
+  const charges = rows.rent_charges || [], payments = (rows.payments || []).filter(p=>String(p.method||"").toLowerCase()!=="security deposit"), requests = rows.maintenance_requests || [];
   const activeLeases = leases.filter(l=>l.status === "active");
   const greeting = new Intl.DateTimeFormat("en-IN",{weekday:"long",month:"long",day:"numeric"}).format(new Date());
 
@@ -193,10 +193,10 @@ export default function Dashboard({ displayName, email }: { displayName: string;
     setViewSettlement(null);await refresh();say("Lease closed and settlement applied.");
   }
   async function completeRefund(record:Row) {
-    if(!window.confirm("Confirm the refund has been paid and mark the settlement complete?"))return;
+    if(!window.confirm("Confirm the refund has been paid? Any outstanding rent remains due."))return;
     const {error}=await supabase.rpc("complete_exit_refund",{p_id:record.id});
     if(error){say(error.message);return;}
-    setViewSettlement(null);await refresh();say("Refund recorded and settlement completed.");
+    setViewSettlement(null);await refresh();say("Refund recorded.");
   }
   async function revoke(access:Row) {
     const response=await fetch(`/api/tenant-access/${access.id}/revoke`,{method:"POST"}); const result=await response.json();
