@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Download } from "lucide-react";
+import { CombinedBillBreakdown } from "@/components/combined-bill-breakdown";
 
 type Row=Record<string,any>;
 type Cell=string|number;
@@ -32,10 +33,18 @@ function StatementTable({headers,rows,footer,empty}:{headers:string[];rows:Cell[
 export function Reports({leases,units,properties,tenants,charges,payments,deposits,exits,readings}:{
   leases:Row[];units:Row[];properties:Row[];tenants:Row[];charges:Row[];payments:Row[];deposits:Row[];exits:Row[];readings:Row[];
 }){
-  const [report,setReport]=useState<"bills"|"meters">("bills");
+  const [report,setReport]=useState<"payments"|"meters"|"bills">("payments");
   const [property,setProperty]=useState("");
   const [leaseStatus,setLeaseStatus]=useState<"active"|"ended">("active");
   const [lease,setLease]=useState("");
+  const [billMonth,setBillMonth]=useState("");
+  const now=new Date();
+  const previousMonth=new Date(now.getFullYear(),now.getMonth()-1,1);
+  const defaultMonth=`${previousMonth.getFullYear()}-${String(previousMonth.getMonth()+1).padStart(2,"0")}`;
+  const selectedMonth=billMonth||defaultMonth;
+  const leaseBills=charges.filter(c=>c.lease_id===lease&&["due","paid"].includes(c.status)&&c.period_start);
+  const billMonths=Array.from(new Set([defaultMonth,...leaseBills.map(c=>monthOf(c.period_start))])).sort().reverse();
+  const imageCharges=leaseBills.filter(c=>monthOf(c.period_start)===selectedMonth);
   const unitLabel=(l:Row)=>String(units.find(u=>u.id===l.unit_id)?.label||"Unit");
   const tenantLabel=(l:Row)=>String(tenants.find(t=>t.id===l.tenant_id)?.name||"Tenant");
   const compare=(a:string,b:string)=>a.localeCompare(b,"en",{numeric:true,sensitivity:"base"});
@@ -112,34 +121,46 @@ export function Reports({leases,units,properties,tenants,charges,payments,deposi
   const meterRows=meterEntries.sort((a,b)=>a.date.localeCompare(b.date)).map(e=>e.cells);
   const consumptionBars=meterRows.filter(r=>typeof r[2]==="number"&&!String(r[0]).startsWith("Initial"));
   const maxConsumption=Math.max(1,...consumptionBars.map(r=>Number(r[2])));
-  const isBills=report==="bills";
+  const isBills=report==="payments";
   const headers=isBills?billHeaders:meterHeaders,rows=isBills?billRows:meterRows;
   const footer:Cell[]|undefined=isBills&&billRows.length?["Total","",totalBills,totalPayments,"",balance]:undefined;
   return <div className="space-y-5">
     <section className="surface p-5">
       <div className="flex flex-wrap gap-2">
-        <button className={isBills?"btn-primary":"btn-light"} onClick={()=>setReport("bills")}>Bill payment statement</button>
-        <button className={!isBills?"btn-primary":"btn-light"} onClick={()=>setReport("meters")}>Meter reading statement</button>
+        <button className={isBills?"btn-primary":"btn-light"} onClick={()=>setReport("payments")}>Bill payment statement</button>
+        <button className={report==="meters"?"btn-primary":"btn-light"} onClick={()=>setReport("meters")}>Meter reading statement</button>
+        <button className={report==="bills"?"btn-primary":"btn-light"} onClick={()=>setReport("bills")}>Bills</button>
       </div>
       <div className="mt-4 grid gap-3 sm:grid-cols-3">
         <label className="text-xs font-semibold text-[#68756d]">Property
-          <select className="field mt-1" value={property} onChange={e=>{setProperty(e.target.value);setLease("");}}>
+          <select className="field mt-1" value={property} onChange={e=>{setProperty(e.target.value);setLease("");setBillMonth("");}}>
             <option value="">Select a property</option>{[...properties].sort((a,b)=>compare(String(a.name),String(b.name))).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         </label>
         <label className="text-xs font-semibold text-[#68756d]">Active/Inactive
-          <select className="field mt-1" value={leaseStatus} disabled={!property} onChange={e=>{setLeaseStatus(e.target.value as "active"|"ended");setLease("");}}>
+          <select className="field mt-1" value={leaseStatus} disabled={!property} onChange={e=>{setLeaseStatus(e.target.value as "active"|"ended");setLease("");setBillMonth("");}}>
             <option value="active">Active</option><option value="ended">Inactive</option>
           </select>
         </label>
         <label className="text-xs font-semibold text-[#68756d]">Lease
-          <select className="field mt-1" value={lease} disabled={!property} onChange={e=>setLease(e.target.value)}>
+          <select className="field mt-1" value={lease} disabled={!property} onChange={e=>{setLease(e.target.value);setBillMonth("");}}>
             <option value="">Select a lease</option>{scopedLeases.map(l=><option key={l.id} value={l.id}>{unitLabel(l)} · {tenantLabel(l)}</option>)}
           </select>
         </label>
+        {report==="bills"&&<label className="text-xs font-semibold text-[#68756d]">Month
+          <select className="field mt-1" value={selectedMonth} disabled={!selected} required onChange={e=>setBillMonth(e.target.value)}>
+            {billMonths.map(m=><option key={m} value={m}>{new Intl.DateTimeFormat("en-IN",{month:"long",year:"numeric"}).format(new Date(`${m}-01T00:00:00`))}</option>)}
+          </select>
+        </label>}
       </div>
     </section>
-    {!selected?<p className="surface p-6 text-xs text-[#89938c]">Select a property and lease to view the statement since inception.</p>:
+    {!selected?<p className="surface p-6 text-xs text-[#89938c]">Select a property and lease to view the report.</p>:
+      report==="bills"?<section className="surface">
+        <div className="px-5 pt-5"><h2 className="font-display text-base font-extrabold">Bills</h2>
+          <p className="mt-1 text-xs text-[#89938c]">{tenantLabel(selected)} · {properties.find(p=>p.id===property)?.name} / {unitLabel(selected)} · {selectedMonth.replace("-","/")}</p></div>
+        {imageCharges.length?<CombinedBillBreakdown key={lease+selectedMonth} bills={[{lease:selected,charges:imageCharges,unit:unitLabel(selected),tenant:tenantLabel(selected),property:String(properties.find(p=>p.id===property)?.name||"Property")}]} readings={readings} period={selectedMonth}/>:
+          <p className="p-5 text-xs text-[#89938c]">No bills recorded for this lease in the selected month.</p>}
+      </section>:
       <><section className="surface overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 p-5">
           <div><h2 className="font-display text-base font-extrabold">{isBills?"Bill payment statement":"Meter reading statement"}</h2>
