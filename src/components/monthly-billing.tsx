@@ -61,8 +61,9 @@ export function MonthlyBilling({readings,leases,units,tenants,properties,charges
   const leaseOptions=[...relevant].sort((a,b)=>(a.status==="active"?0:1)-(b.status==="active"?0:1)
     ||compareLabel(propertyLabel(a),propertyLabel(b))||compareLabel(unitLabel(a),unitLabel(b))||compareLabel(tenantLabel(a),tenantLabel(b)));
   const billedCharges=charges.filter(c=>["due","paid"].includes(c.status)&&c.period_start&&relevant.some(l=>l.id===c.lease_id));
-  const historyMonths=Array.from(new Set(billedCharges.map(c=>String(c.period_start).slice(0,7)))).sort().reverse();
-  const selectedMonth=historyMonth||historyMonths[0]||"";
+  const defaultBillMonth=shiftMonth(thisMonth,-1);
+  const historyMonths=Array.from(new Set([defaultBillMonth,...billedCharges.map(c=>String(c.period_start).slice(0,7))])).sort().reverse();
+  const selectedMonth=historyMonth||defaultBillMonth;
   const combined=leaseOptions.filter(l=>leaseFilter.includes(l.id)).flatMap(l=>{
     const items=billedCharges.filter(c=>c.lease_id===l.id&&String(c.period_start).slice(0,7)===selectedMonth);
     return items.length?[{lease:l,charges:items,unit:String(unitLabel(l)),tenant:String(tenantLabel(l)),property:String(propertyLabel(l))}]:[];
@@ -180,8 +181,8 @@ export function MonthlyBilling({readings,leases,units,tenants,properties,charges
             </div>
           </details>
           <label className="flex items-center gap-2 text-xs font-semibold text-[#68756d]">Month
-            <select className="field w-auto" value={selectedMonth} required disabled={!historyMonths.length} onChange={e=>setHistoryMonth(e.target.value)}>
-              {!historyMonths.length&&<option value="">No billed months</option>}{historyMonths.map(m=><option key={m} value={m}>{monthLabel(m)}</option>)}
+            <select className="field w-auto" value={selectedMonth} required onChange={e=>setHistoryMonth(e.target.value)}>
+              {historyMonths.map(m=><option key={m} value={m}>{monthLabel(m)}</option>)}
             </select>
           </label>
         </div>
