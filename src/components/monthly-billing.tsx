@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { shortDate } from "@/lib/money";
 import { ChevronDown, X } from "lucide-react";
+import { FlatConsumptionChart } from "@/components/flat-consumption-chart";
 import { CombinedBillBreakdown } from "@/components/combined-bill-breakdown";
 
 type Row = Record<string, any>;
@@ -67,16 +68,25 @@ export function MonthlyBilling({readings,leases,units,tenants,properties,charges
     return items.length?[{lease:l,charges:items,unit:String(unitLabel(l)),tenant:String(tenantLabel(l)),property:String(propertyLabel(l))}]:[];
   }).sort((a,b)=>a.unit.localeCompare(b.unit,"en",{numeric:true})||a.tenant.localeCompare(b.tenant));
   const selectedLeases=leaseOptions.filter(l=>leaseFilter.includes(l.id));
-  const graphData=selectedLeases.length?months.slice().reverse().filter(m=>m<thisMonth&&selectedLeases.some(l=>l.start_date<=lastDay(m)&&(!l.end_date||l.end_date>=`${m}-01`))).map(m=>{
-    const occupied=selectedLeases.filter(l=>l.start_date<=lastDay(m)&&(!l.end_date||l.end_date>=`${m}-01`));
-    const usages=occupied.flatMap(l=>{
-      const start=starting(l,m),end=closing(l,m);
-      const value=start&&end?Number(end.reading_value)-Number(start.reading_value):null;
-      return value!==null&&value>=0?[value]:[];
-    });
-    return {month:m,value:usages.length?usages.reduce((a,b)=>a+b,0):null,complete:usages.length===occupied.length};
-  }):[];
-  const graphMax=Math.max(1,...graphData.map(d=>d.value??0));
+  const graphMonths=months.slice().reverse().filter(m=>m<thisMonth&&selectedLeases.some(l=>l.start_date<=lastDay(m)&&(!l.end_date||l.end_date>=`${m}-01`)));
+  const flatGroups=new Map<string,Row[]>();
+  for(const l of selectedLeases){const id=String(l.unit_id);flatGroups.set(id,[...(flatGroups.get(id)||[]),l]);}
+  const graphSeries=[...flatGroups.entries()].map(([id,group])=>{
+    const unit=String(unitLabel(group[0]));
+    const duplicate=selectedLeases.some(l=>l.unit_id!==id&&unitLabel(l)===unit);
+    return {id,label:duplicate?`${propertyLabel(group[0])} / ${unit}`:unit,values:graphMonths.map(m=>{
+      const occupied=group.filter(l=>l.start_date<=lastDay(m)&&(!l.end_date||l.end_date>=`${m}-01`));
+      if(!occupied.length)return null;
+      let total=0;
+      for(const l of occupied){
+        const start=starting(l,m),end=closing(l,m);
+        const value=start&&end?Number(end.reading_value)-Number(start.reading_value):null;
+        if(value===null||!Number.isFinite(value)||value<0)return null;
+        total+=value;
+      }
+      return total;
+    })};
+  });
   const consumption=(l:Row)=>{const start=starting(l,month),end=closing(l,month);return start&&end?Number(end.reading_value)-Number(start.reading_value):null;};
   const chartMax=Math.max(1,...scoped.map(l=>Math.max(0,consumption(l)??0)));
   const propertyOptions=properties.filter(p=>relevant.some(l=>l.property_id===p.id))
@@ -185,19 +195,9 @@ export function MonthlyBilling({readings,leases,units,tenants,properties,charges
         </div>
         <div className="min-w-0 lg:border-l lg:border-[#e5ebe3] lg:pl-5">
           <h3 className="font-display text-sm font-extrabold">Monthly electricity consumption</h3>
-          {selectedLeases.length?<>
-            <p className="mt-1 text-xs text-[#89938c]">Combined usage for {[...new Set(selectedLeases.map(l=>String(unitLabel(l))))].join(", ")}</p>
-            {graphData.length?<div className="mt-4 overflow-x-auto"><div className="flex min-w-max items-end gap-3 border-b border-[#e2e9e1] px-2 pb-2 pt-3">
-              {graphData.map(d=><div key={d.month} className="flex w-[78px] flex-col items-center">
-                <div className="flex h-[180px] w-full flex-col items-center justify-end" title={d.value===null?"Reading pending":`${d.value} kWh${d.complete?"":" · partial readings"}`}>
-                  <span className="mb-1 text-[10px] font-bold text-[#526259]">{d.value===null?"Pending":`${d.value.toLocaleString("en-IN")}${d.complete?"":"*"}`}</span>
-                  <div className="w-9 rounded-t-md" style={{height:d.value===null?"2px":`${Math.max(1,d.value/graphMax*82)}%`,background:d.value===null?"#e3e8e1":"#287653"}}/>
-                </div>
-                <span className="mt-2 text-[10px] text-[#68756d]">{new Intl.DateTimeFormat("en-IN",{month:"short",year:"2-digit"}).format(monthDate(d.month))}</span>
-              </div>)}
-            </div></div>:<p className="py-8 text-center text-xs text-[#89938c]">No completed months for these leases yet.</p>}
-            {graphData.some(d=>d.value!==null&&!d.complete)&&<p className="mt-2 text-xs text-[#89938c]">* Partial total. Some leases are missing readings.</p>}
-          </>:<p className="py-8 text-center text-xs text-[#89938c]">Select leases to view consumption.</p>}
+          <p className="mt-1 text-xs text-[#89938c]">Consumption in kWh by flat.</p>
+          {selectedLeases.length?<FlatConsumptionChart months={graphMonths} series={graphSeries}/>
+            :<p className="py-8 text-center text-xs text-[#89938c]">Select leases to view consumption.</p>}
         </div>
       </div>
     </section>
