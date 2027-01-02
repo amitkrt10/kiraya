@@ -34,12 +34,13 @@ export function Reports({leases,units,properties,tenants,charges,payments,deposi
 }){
   const [report,setReport]=useState<"bills"|"meters">("bills");
   const [property,setProperty]=useState("");
+  const [leaseStatus,setLeaseStatus]=useState<"active"|"ended">("active");
   const [lease,setLease]=useState("");
   const unitLabel=(l:Row)=>String(units.find(u=>u.id===l.unit_id)?.label||"Unit");
   const tenantLabel=(l:Row)=>String(tenants.find(t=>t.id===l.tenant_id)?.name||"Tenant");
   const compare=(a:string,b:string)=>a.localeCompare(b,"en",{numeric:true,sensitivity:"base"});
-  const scopedLeases=leases.filter(l=>l.property_id===property&&["active","ended"].includes(l.status))
-    .sort((a,b)=>(a.status==="active"?0:1)-(b.status==="active"?0:1)||compare(unitLabel(a),unitLabel(b))||compare(tenantLabel(a),tenantLabel(b)));
+  const scopedLeases=leases.filter(l=>l.property_id===property&&l.status===leaseStatus)
+    .sort((a,b)=>compare(unitLabel(a),unitLabel(b))||compare(tenantLabel(a),tenantLabel(b)));
   const selected=scopedLeases.find(l=>l.id===lease);
   const billHeaders=["Date","Bill month","Bills","Payments","Method","Dues"];
   const meterHeaders=["Month","Reading","Consumption (kWh)"];
@@ -120,15 +121,20 @@ export function Reports({leases,units,properties,tenants,charges,payments,deposi
         <button className={isBills?"btn-primary":"btn-light"} onClick={()=>setReport("bills")}>Bill payment statement</button>
         <button className={!isBills?"btn-primary":"btn-light"} onClick={()=>setReport("meters")}>Meter reading statement</button>
       </div>
-      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+      <div className="mt-4 grid gap-3 sm:grid-cols-3">
         <label className="text-xs font-semibold text-[#68756d]">Property
           <select className="field mt-1" value={property} onChange={e=>{setProperty(e.target.value);setLease("");}}>
             <option value="">Select a property</option>{[...properties].sort((a,b)=>compare(String(a.name),String(b.name))).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         </label>
+        <label className="text-xs font-semibold text-[#68756d]">Active/Inactive
+          <select className="field mt-1" value={leaseStatus} disabled={!property} onChange={e=>{setLeaseStatus(e.target.value as "active"|"ended");setLease("");}}>
+            <option value="active">Active</option><option value="ended">Inactive</option>
+          </select>
+        </label>
         <label className="text-xs font-semibold text-[#68756d]">Lease
           <select className="field mt-1" value={lease} disabled={!property} onChange={e=>setLease(e.target.value)}>
-            <option value="">Select a lease</option>{scopedLeases.map(l=><option key={l.id} value={l.id}>{l.status==="active"?"Active":"Inactive"} · {unitLabel(l)} · {tenantLabel(l)}</option>)}
+            <option value="">Select a lease</option>{scopedLeases.map(l=><option key={l.id} value={l.id}>{unitLabel(l)} · {tenantLabel(l)}</option>)}
           </select>
         </label>
       </div>
