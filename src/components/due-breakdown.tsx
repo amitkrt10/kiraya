@@ -7,10 +7,9 @@ type Row = Record<string, any>;
 export const dueBalance = (charge:Row) => Math.max(0, Number(charge.amount || 0) - Number(charge.paid_amount || 0));
 export const dueMoney = (amount:number) => new Intl.NumberFormat("en-IN", {style:"currency",currency:"INR",maximumFractionDigits:2}).format(amount);
 const numberText=(value:number|null)=>value===null?"—":value.toLocaleString("en-IN",{maximumFractionDigits:2});
-const dateText=(date:string|undefined)=>{if(!date)return "—";const [y,m,d]=date.slice(0,10).split("-");return `${Number(d)}-${Number(m)}-${y}`;};
+export const dateText=(date:string|undefined)=>{if(!date)return "—";const [y,m,d]=date.slice(0,10).split("-");return `${Number(d)}-${Number(m)}-${y}`;};
 
-export function DueBreakdown({tenant,unit,property,lease,charges,readings,billPeriod,onClose}:{tenant:string;unit:string;property:string;lease:Row;charges:Row[];readings:Row[];billPeriod?:string;onClose:()=>void}) {
-  const [message,setMessage]=useState("");
+export function getBreakdownData(lease:Row,charges:Row[],readings:Row[],billPeriod?:string) {
   const unpaid=charges.filter(c=>c.status==="due"&&dueBalance(c)>0);
   const period=billPeriod||charges.filter(c=>["due","paid"].includes(c.status)).map(c=>String(c.period_start).slice(0,7)).sort().at(-1)||"";
   const current=charges.filter(c=>["due","paid"].includes(c.status)&&String(c.period_start).slice(0,7)===period&&(!!billPeriod||dueBalance(c)>0||Number(c.credit_applied||0)>0));
@@ -33,8 +32,13 @@ export function DueBreakdown({tenant,unit,property,lease,charges,readings,billPe
   const meterLines:[string,string][]=[["Current reading",numberText(currentReading)],["Previous reading",numberText(previousReading)],["Units consumed",numberText(usage)]];
   const dueDate=charges.filter(c=>String(c.period_start).slice(0,7)===period&&["due","paid"].includes(c.status)).map(c=>String(c.due_date||"")).filter(Boolean).sort()[0];
   const periodLabel=period.replace("-","/");
-  useEffect(()=>{const onKey=(e:KeyboardEvent)=>{if(e.key==="Escape")onClose();};window.addEventListener("keydown",onKey);return ()=>window.removeEventListener("keydown",onKey);},[onClose]);
+  return {period,periodLabel,lines,total,meterLines,dueDate,previous};
+}
 
+export function DueBreakdown({tenant,unit,property,lease,charges,readings,billPeriod,onClose}:{tenant:string;unit:string;property:string;lease:Row;charges:Row[];readings:Row[];billPeriod?:string;onClose:()=>void}) {
+  const [message,setMessage]=useState("");
+  const {period,periodLabel,lines,total,meterLines,dueDate,previous}=getBreakdownData(lease,charges,readings,billPeriod);
+  useEffect(()=>{const onKey=(e:KeyboardEvent)=>{if(e.key==="Escape")onClose();};window.addEventListener("keydown",onKey);return ()=>window.removeEventListener("keydown",onKey);},[onClose]);
   function makeImage():Promise<Blob> {
     const canvas=document.createElement("canvas");const ctx=canvas.getContext("2d");
     if(!ctx)return Promise.reject(new Error("Image creation is unavailable."));
