@@ -29,8 +29,8 @@ function StatementTable({headers,rows,footer,empty}:{headers:string[];rows:Cell[
   </table></div>;
 }
 
-export function Reports({leases,units,properties,tenants,charges,payments,readings}:{
-  leases:Row[];units:Row[];properties:Row[];tenants:Row[];charges:Row[];payments:Row[];readings:Row[];
+export function Reports({leases,units,properties,tenants,charges,payments,deposits,readings}:{
+  leases:Row[];units:Row[];properties:Row[];tenants:Row[];charges:Row[];payments:Row[];deposits:Row[];readings:Row[];
 }){
   const [report,setReport]=useState<"bills"|"meters">("bills");
   const [property,setProperty]=useState("");
@@ -45,16 +45,29 @@ export function Reports({leases,units,properties,tenants,charges,payments,readin
   const meterHeaders=["Month","Reading","Consumption (kWh)"];
   const events:{date:string;bill:number;payment:number;method:string;order:number}[]=[];
   if(selected){
+    // Exit deductions are recorded in the deposit ledger, including for older
+    // settlements whose charge-level deposit_applied field is zero.
+    const exitDeductions=deposits.filter(d=>d.lease_id===lease&&d.transaction_type==="deduction"&&
+      String(d.notes||"").trim().toLowerCase()==="applied to exit settlement"&&d.transaction_date);
+    let duplicateApplied=exitDeductions.reduce((sum,d)=>sum+Number(d.amount||0),0);
     const billDates=new Map<string,{amount:number;deposit:number}>();
-    for(const c of charges.filter(c=>c.lease_id===lease&&["due","paid"].includes(c.status))){
+    const leaseCharges=charges.filter(c=>c.lease_id===lease&&["due","paid"].includes(c.status))
+      .sort((a,b)=>String(a.period_start).localeCompare(String(b.period_start)));
+    for(const c of leaseCharges){
       const date=String(c.period_start||"").slice(0,10);
       if(!date)continue;
       const group=billDates.get(date)||{amount:0,deposit:0};
-      group.amount+=Number(c.amount||0);group.deposit+=Number(c.deposit_applied||0);billDates.set(date,group);
+      const applied=Number(c.deposit_applied||0);
+      const overlap=Math.min(applied,duplicateApplied);
+      duplicateApplied-=overlap;
+      group.amount+=Number(c.amount||0);group.deposit+=applied-overlap;billDates.set(date,group);
     }
     for(const [date,g] of billDates){
       events.push({date,bill:g.amount,payment:0,method:"—",order:0});
       if(g.deposit>0)events.push({date,bill:0,payment:g.deposit,method:"Deposit applied",order:1});
+    }
+    for(const d of exitDeductions){
+      events.push({date:String(d.transaction_date).slice(0,10),bill:0,payment:Number(d.amount||0),method:"Deposit applied",order:1});
     }
     for(const p of payments.filter(p=>p.lease_id===lease&&String(p.method).toLowerCase()!=="security deposit")){
       if(p.paid_on)events.push({date:String(p.paid_on).slice(0,10),bill:0,payment:Number(p.amount||0),method:String(p.method||"—"),order:2});
