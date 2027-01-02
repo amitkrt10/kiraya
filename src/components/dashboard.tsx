@@ -1,22 +1,23 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowRight, ArrowUpRight, Building2, CalendarDays, Check, CircleHelp, CreditCard, DoorOpen, FileText, Home, KeyRound, LogOut, Menu, Pencil, Plus, Search, Settings2, ShieldCheck, Sparkles, StickyNote, Trash2, Users, X, Zap } from "lucide-react";
+import { ArrowRight, ArrowUpRight, BarChart3, Building2, CalendarDays, Check, CircleHelp, CreditCard, DoorOpen, FileText, Home, KeyRound, LogOut, Menu, Pencil, Plus, Search, Settings2, ShieldCheck, Sparkles, StickyNote, Trash2, Users, X, Zap } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { KirayaLogo } from "@/components/kiraya-logo";
+import { Reports } from "@/components/reports";
 import { MonthlyBilling } from "@/components/monthly-billing";
 import { DueBreakdown, dueBalance, dueMoney } from "@/components/due-breakdown";
 import { ExitCalculator, SettlementBreakdown } from "@/components/exit-calculator";
 import { money, shortDate } from "@/lib/money";
 
-type Tab = "overview" | "properties" | "tenants" | "leases" | "payments" | "requests" | "meters" | "deposits" | "exits" | "notes" | "team";
+type Tab = "overview" | "properties" | "tenants" | "leases" | "payments" | "reports" | "meters" | "deposits" | "exits" | "notes" | "team";
 type Row = Record<string, any>;
 const UNIT_TYPES = ["1BHK", "2BHK", "3BHK", "Office", "Warehouse", "Godown", "Other"];
 const tabs: { id: Tab; label: string; icon: typeof Home }[] = [
   { id:"overview",label:"Overview",icon:Home }, { id:"properties",label:"Properties",icon:Building2 },
   { id:"tenants",label:"Tenants",icon:Users }, { id:"leases",label:"Leases & rent",icon:FileText },
-  { id:"payments",label:"Payments",icon:CreditCard }, { id:"requests",label:"Service requests",icon:Settings2 },
-  { id:"meters",label:"Meters & billing",icon:Zap }, { id:"deposits",label:"Deposits",icon:ShieldCheck },
+  { id:"meters",label:"Meters & billing",icon:Zap }, { id:"payments",label:"Payments",icon:CreditCard },
+  { id:"reports",label:"Reports",icon:BarChart3 }, { id:"deposits",label:"Deposits",icon:ShieldCheck },
   { id:"exits",label:"Move-outs",icon:LogOut }, { id:"notes",label:"Notes",icon:StickyNote },
   { id:"team",label:"Admin access",icon:Users },
 ];
@@ -40,7 +41,7 @@ export default function Dashboard({ displayName, email }: { displayName: string;
 
   const refresh = useCallback(async () => {
     setBusy(true);
-    const names = ["properties","units","tenants","leases","rent_charges","payments","maintenance_requests","meter_readings","deposit_transactions","tenant_access","tenant_exits","notes","workspace_admins"];
+    const names = ["properties","units","tenants","leases","rent_charges","payments","meter_readings","deposit_transactions","tenant_access","tenant_exits","notes","workspace_admins"];
     async function loadHistoryTable(name:string) {
       const data:Row[]=[];
       for(let offset=0;;offset+=500){
@@ -64,7 +65,7 @@ export default function Dashboard({ displayName, email }: { displayName: string;
   useEffect(() => { void refresh(); }, [refresh]);
 
   const props = rows.properties || [], units = rows.units || [], tenants = rows.tenants || [], leases = rows.leases || [];
-  const charges = rows.rent_charges || [], payments = rows.payments || [], requests = rows.maintenance_requests || [];
+  const charges = rows.rent_charges || [], payments = rows.payments || [];
   const activeLeases = leases.filter(l=>l.status === "active");
   const greeting = new Intl.DateTimeFormat("en-IN",{weekday:"long",month:"long",day:"numeric"}).format(new Date());
 
@@ -233,7 +234,7 @@ export default function Dashboard({ displayName, email }: { displayName: string;
     <aside className={`fixed inset-y-0 left-0 z-30 flex w-[248px] flex-col bg-[#fff] px-4 pb-4 pt-5 shadow-[1px_0_0_#e8ebe5] transition-transform md:translate-x-0 ${menuOpen?"translate-x-0":"-translate-x-full"}`}>
       <div className="flex items-center justify-between px-2"><KirayaLogo className="text-[#176449]"/><button className="md:hidden" onClick={()=>setMenuOpen(false)}><X size={18}/></button></div>
       <div className="mt-9 px-3 text-[10px] font-bold uppercase tracking-[.16em] text-[#a0aaa3]">Workspace</div>
-      <nav className="mt-2 space-y-1">{tabs.filter(t=>t.id!=="team"||ownerId===userId).map(({id,label,icon:Icon})=><button key={id} onClick={()=>{setTab(id);setSearch("");setMenuOpen(false);}} className={`flex w-full items-center gap-3 rounded-[11px] px-3 py-[10px] text-left text-[13px] font-medium transition ${tab===id?"bg-[#eaf2ec] text-[#1d684d]":"text-[#66736b] hover:bg-[#f6f7f4] hover:text-[#23352d]"}`}><Icon size={17} strokeWidth={tab===id?2.2:1.8}/>{label}{id==="requests"&&requests.filter(r=>r.status==="open").length>0&&<span className="ml-auto rounded-full bg-[#f4e9cd] px-2 py-0.5 text-[10px] font-bold text-[#89641e]">{requests.filter(r=>r.status==="open").length}</span>}</button>)}</nav>
+      <nav className="mt-2 space-y-1">{tabs.filter(t=>t.id!=="team"||ownerId===userId).map(({id,label,icon:Icon})=><button key={id} onClick={()=>{setTab(id);setSearch("");setMenuOpen(false);}} className={`flex w-full items-center gap-3 rounded-[11px] px-3 py-[10px] text-left text-[13px] font-medium transition ${tab===id?"bg-[#eaf2ec] text-[#1d684d]":"text-[#66736b] hover:bg-[#f6f7f4] hover:text-[#23352d]"}`}><Icon size={17} strokeWidth={tab===id?2.2:1.8}/>{label}</button>)}</nav>
       <div className="mt-auto rounded-2xl bg-[#f4f6f2] p-4"><div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#e7edcf] text-[#49663b]"><Sparkles size={16}/></div><div className="mt-3 text-[13px] font-bold">Your rentals, in sync</div><p className="mt-1.5 text-[11px] leading-[1.55] text-[#758078]">Share a private tenant portal for rent updates and requests.</p><button onClick={()=>setTab("tenants")} className="mt-3 flex items-center gap-1 text-[11px] font-bold text-[#1d684d]">Set up tenant access <ArrowRight size={12}/></button></div>
       <div className="mt-4 flex items-center gap-3 border-t border-[#edf0eb] px-2 pt-4"><span className="grid h-9 w-9 place-items-center rounded-full bg-[#e9eee8] text-sm font-bold text-[#315944]">{displayName.slice(0,1).toUpperCase()}</span><div className="min-w-0 flex-1"><div className="truncate text-xs font-bold">{displayName}</div><div className="truncate text-[10px] text-[#8a948d]">Landlord account</div></div><button title="Sign out" onClick={signOut} className="text-[#8e9891] hover:text-[#1d684d]"><LogOut size={16}/></button></div>
     </aside>
@@ -244,14 +245,14 @@ export default function Dashboard({ displayName, email }: { displayName: string;
         <div className="flex items-center gap-2 sm:gap-4">{tab!=="overview"&&<div className="hidden items-center gap-2 rounded-lg border border-[#e7ebe5] bg-white px-3 py-2 text-[11px] text-[#89938c] sm:flex"><CalendarDays size={14}/> {greeting}</div>}<button title="Help" className="hidden text-[#87928a] hover:text-[#325a45] sm:block"><CircleHelp size={17}/></button></div>
       </header>
       <div className="mx-auto max-w-[1440px] px-5 pb-12 pt-7 sm:px-8">
-        {tab!=="overview"&&<div className="mb-7 flex flex-wrap items-end justify-between gap-4"><div><div className="text-xs font-semibold text-[#1d684d]">{greeting}</div><h1 className="mt-1 font-display text-[27px] font-extrabold tracking-[-.045em]">{title}</h1><p className="mt-1 text-[13px] text-[#89938c]">{tab==="tenants"?"Keep every tenancy and access detail in one place.":tab==="leases"?"Track active agreements and monthly rent.":tab==="team"?"Give a trusted family member admin access to this workspace.":"Manage your rental portfolio with a little more clarity."}</p></div>{tab!=="exits"&&tab!=="meters"&&<button className="btn-primary" onClick={()=>openModal(tab==="properties"?"property":tab==="tenants"?"tenant":tab==="leases"?"lease":tab==="payments"?"payment":tab==="deposits"?"deposit":tab==="notes"?"note":tab==="team"?"admin-invite":null)}><Plus size={16}/> {tab==="properties"?"Add property":tab==="tenants"?"Add tenant":tab==="leases"?"New lease":tab==="payments"?"Record payment":tab==="deposits"?"Add transaction":tab==="notes"?"Add note":tab==="team"?"Invite admin":""}</button>}</div>}
+        {tab!=="overview"&&<div className="mb-7 flex flex-wrap items-end justify-between gap-4"><div><div className="text-xs font-semibold text-[#1d684d]">{greeting}</div><h1 className="mt-1 font-display text-[27px] font-extrabold tracking-[-.045em]">{title}</h1><p className="mt-1 text-[13px] text-[#89938c]">{tab==="tenants"?"Keep every tenancy and access detail in one place.":tab==="leases"?"Track active agreements and monthly rent.":tab==="team"?"Give a trusted family member admin access to this workspace.":"Manage your rental portfolio with a little more clarity."}</p></div>{tab!=="exits"&&tab!=="meters"&&tab!=="reports"&&<button className="btn-primary" onClick={()=>openModal(tab==="properties"?"property":tab==="tenants"?"tenant":tab==="leases"?"lease":tab==="payments"?"payment":tab==="deposits"?"deposit":tab==="notes"?"note":tab==="team"?"admin-invite":null)}><Plus size={16}/> {tab==="properties"?"Add property":tab==="tenants"?"Add tenant":tab==="leases"?"New lease":tab==="payments"?"Record payment":tab==="deposits"?"Add transaction":tab==="notes"?"Add note":tab==="team"?"Invite admin":""}</button>}</div>}
         {busy&&<div className="surface mb-5 flex items-center gap-3 px-5 py-4 text-sm text-[#758078]"><span className="h-4 w-4 animate-spin rounded-full border-2 border-[#d3ddd5] border-t-[#1d684d]"/>Getting your portfolio ready…</div>}
         {tab==="overview"&&<Overview props={props} units={units} tenants={tenants} activeLeases={activeLeases} payments={payments} charges={charges} rowsForReadings={rows.meter_readings||[]} onTab={setTab} />}
         {tab==="properties"&&<Properties properties={props} units={units} leases={leases} onAdd={()=>openModal("property")} onAddUnit={(p)=>openModal("unit-add",p)} onEditProperty={(p)=>openModal("property-edit",p)} onDeleteProperty={deleteProperty} onEditUnit={(u)=>openModal("unit-edit",u)} onDeleteUnit={deleteUnit} />}
         {tab==="tenants"&&<Tenants tenants={tenants} leases={leases} units={units} properties={props} access={accessLinks} onAdd={()=>openModal("tenant")} onIssue={(tenant)=>openModal("access",tenant)} onEdit={t=>openModal("tenant-edit",t)} onRevoke={revoke} />}
         {tab==="leases"&&<Leases leases={filtered(leases.filter(l=>l.status!=="ended"),["status"])} tenants={tenants} properties={props} units={units} charges={charges} onAdd={()=>openModal("lease")} onEdit={l=>openModal("lease-edit",l)} onCharge={(l)=>{setTarget(l);setModal("charge");}} />}
         {tab==="payments"&&<Payments payments={payments} tenants={tenants} leases={leases} onAdd={()=>openModal("payment")} />}
-        {tab==="requests"&&<Requests requests={requests} tenants={tenants} onRefresh={refresh} say={say} />}
+        {tab==="reports"&&<Reports leases={leases} units={units} properties={props} tenants={tenants} charges={charges} payments={payments} readings={rows.meter_readings||[]}/>}
         {tab==="meters"&&<MonthlyBilling readings={rows.meter_readings||[]} leases={leases} units={units} tenants={tenants} properties={props} charges={charges} ownerId={ownerId} refresh={refresh} say={say} />}
         {tab==="deposits"&&<Deposits records={rows.deposit_transactions||[]} leases={leases} tenants={tenants} units={units} properties={props} onAdd={l=>openModal("deposit",l||null)} onEdit={r=>openModal("deposit-edit",r)} />}
     {tab==="exits"&&<Exits exits={rows.tenant_exits||[]} leases={leases} tenants={tenants} properties={props} units={units} charges={charges} onPayment={l=>openModal("moveout-payment",l||null)} onCalculate={()=>openModal("exit")} onEdit={e=>void editSettlement(e)} onDelete={e=>void deleteSettlement(e)} onCloseLease={e=>void closeSettlement(e)} onRefund={e=>void completeRefund(e)} onView={(l,e)=>setViewSettlement({record:e,label:[tenantName(tenants,l.tenant_id),props.find(p=>p.id===l.property_id)?.name||"Property",units.find(u=>u.id===l.unit_id)?.label||"Unit"].join(" · ")})}/>}
@@ -377,8 +378,6 @@ function Payments({payments,tenants,leases,onAdd}:{payments:Row[];tenants:Row[];
     </section>
   </>;
 }
-function Requests({requests,tenants,onRefresh,say}:{requests:Row[];tenants:Row[];onRefresh:()=>Promise<void>;say:(s:string)=>void}) {const supabase=useMemo(()=>createClient(),[]);async function setStatus(r:Row,status:string){const {error}=await supabase.from("maintenance_requests").update({status}).eq("id",r.id);if(error)say(error.message);else{say("Request updated.");await onRefresh();}}return <div className="space-y-3">{requests.map(r=><article key={r.id} className="surface flex flex-wrap items-start gap-4 p-5"><span className={`grid h-10 w-10 place-items-center rounded-xl ${r.status==="resolved"?"bg-[#eaf4ec] text-[#37724c]":"bg-[#fbf1df] text-[#9a743a]"}`}><Settings2 size={18}/></span><div className="min-w-[180px] flex-1"><div className="text-sm font-bold">{r.title}</div><div className="mt-1 text-xs text-[#748078]">{r.description||"No additional details"}</div><div className="mt-2 text-[10px] text-[#98a199]">{tenantName(tenants,r.tenant_id)} · {shortDate(r.created_at?.slice(0,10))}</div></div><select value={r.status} onChange={e=>void setStatus(r,e.target.value)} className="field w-auto py-2 text-xs"><option value="open">Open</option><option value="in_progress">In progress</option><option value="resolved">Resolved</option></select></article>)}{requests.length===0&&<Empty label="No service requests yet" action="" onClick={()=>{}}/>}</div>; }
-
 function Deposits({records,leases,tenants,units,properties,onAdd,onEdit}:{records:Row[];leases:Row[];tenants:Row[];units:Row[];properties:Row[];onAdd:(l?:Row)=>void;onEdit:(r:Row)=>void}) {
   const held=records.reduce((s,r)=>s+(r.transaction_type==="received"?Number(r.amount):-Number(r.amount)),0);
   const summaries=leases.map(l=>{
