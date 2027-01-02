@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { shortDate } from "@/lib/money";
+import { X } from "lucide-react";
 import { CombinedBillBreakdown } from "@/components/combined-bill-breakdown";
 
 type Row = Record<string, any>;
@@ -18,7 +19,9 @@ export function MonthlyBilling({readings,leases,units,tenants,properties,charges
   const [month,setMonth]=useState(()=>shiftMonth(thisMonth,-1));
   const [values,setValues]=useState<Record<string,string>>({});
   const [busy,setBusy]=useState(false);
-  const [confirmMonth,setConfirmMonth]=useState("");
+  const [confirmTarget,setConfirmTarget]=useState<{month:string;propertyId:string}|null>(null);
+  const [readingTarget,setReadingTarget]=useState<{month:string;propertyId:string}|null>(null);
+  const [propertyFilter,setPropertyFilter]=useState("");
   const [full,setFull]=useState<string[]>([]);
   const [leaseFilter,setLeaseFilter]=useState<string[]>([]);
   const [historyMonth,setHistoryMonth]=useState("");
@@ -30,7 +33,7 @@ export function MonthlyBilling({readings,leases,units,tenants,properties,charges
     ? readings.find(r=>r.lease_id===l.id&&r.reading_type==="Electricity"&&r.is_move_in&&r.reading_date===l.start_date)
     : readings.find(r=>r.lease_id===l.id&&r.reading_type==="Electricity"&&!r.is_move_in&&r.reading_date===`${m}-01`);
   const billed=(l:Row,m:string)=>charges.some(c=>c.lease_id===l.id&&c.period_start===`${m}-01`&&c.label==="Rent"&&c.status!=="void");
-  const scoped=forMonth(month).sort((a,b)=>String(units.find(u=>u.id===a.unit_id)?.label||"").localeCompare(String(units.find(u=>u.id===b.unit_id)?.label||""),"en",{numeric:true}));
+  const scoped=forMonth(month).filter(l=>!propertyFilter||l.property_id===propertyFilter).sort((a,b)=>String(units.find(u=>u.id===a.unit_id)?.label||"").localeCompare(String(units.find(u=>u.id===b.unit_id)?.label||""),"en",{numeric:true}));
   const earliest=relevant.map(l=>String(l.start_date).slice(0,7)).sort()[0]||month;
   const first=[earliest,month].sort()[0], last=[thisMonth,month].sort().at(-1)||thisMonth;
   const months:string[]=[];
@@ -49,33 +52,81 @@ export function MonthlyBilling({readings,leases,units,tenants,properties,charges
   }).sort((a,b)=>a.unit.localeCompare(b.unit,"en",{numeric:true})||a.tenant.localeCompare(b.tenant));
   const consumption=(l:Row)=>{const start=starting(l,month),end=closing(l,month);return start&&end?Number(end.reading_value)-Number(start.reading_value):null;};
   const chartMax=Math.max(1,...scoped.map(l=>Math.max(0,consumption(l)??0)));
-  function selectMonth(m:string){if(m){setMonth(m);setValues({});}}
+  const propertyOptions=properties.filter(p=>relevant.some(l=>l.property_id===p.id))
+    .sort((a,b)=>String(a.name).localeCompare(String(b.name),"en",{numeric:true}));
+  const propertyLeases=(m:string,id:string)=>forMonth(m).filter(l=>l.property_id===id);
+  const statusRows=months.filter(m=>m<=thisMonth).flatMap(m=>propertyOptions
+    .filter(p=>!propertyFilter||p.id===propertyFilter)
+    .map(p=>({month:m,propertyId:String(p.id),propertyName:String(p.name),list:propertyLeases(m,p.id)}))
+    .filter(row=>row.list.length));
+  const readingLeases=readingTarget?propertyLeases(readingTarget.month,readingTarget.propertyId):[];
+  function openReadings(m:string,id:string){
+    if(m>=thisMonth)return;
+    setValues({});setReadingTarget({month:m,propertyId:id});
+  }
+  function selectMonth(m:string){if(m)setMonth(m);}
   async function saveReadings(){
+    if(!readingTarget||readingTarget.month>=thisMonth)return;
+    const m=readingTarget.month;
     setBusy(true);
     try {
       const rows:Row[]=[];
-      for(const l of scoped){const v=values[l.id];if(v===undefined||v==="")continue;
-        const n=Number(v), start=starting(l,month);
+      for(const l of readingLeases){const v=values[l.id];if(v===undefined||v==="")continue;
+        const n=Number(v), start=starting(l,m);
         if(!Number.isFinite(n)||n<0)throw new Error(`Enter a valid reading for ${unitLabel(l)}.`);
         if(start&&n<Number(start.reading_value))throw new Error(`Closing reading for ${unitLabel(l)} is below its starting value.`);
-        if(billed(l,month))throw new Error(`${unitLabel(l)} has already been billed for this month.`);
-        rows.push({owner_id:ownerId,lease_id:l.id,reading_type:"Electricity",reading_value:n,reading_date:closingDate(l,month),billing_period:`${month}-01`,is_move_in:false});
+        if(billed(l,m))throw new Error(`${unitLabel(l)} has already been billed for this month.`);
+        rows.push({owner_id:ownerId,lease_id:l.id,reading_type:"Electricity",reading_value:n,reading_date:closingDate(l,m),billing_period:`${m}-01`,is_move_in:false});
       }
       if(!rows.length)throw new Error("Enter a closing reading first.");
       const {error}=await supabase.from("meter_readings").upsert(rows,{onConflict:"lease_id,reading_type,billing_period,is_move_in"});
       if(error)throw error;
-      setValues({});await refresh();say("Monthly readings saved.");
+      setValues({});setReadingTarget(null);await refresh();say("Property readings saved.");
     }catch(e){say(e instanceof Error?e.message:(e as {message?:string})?.message||"Could not save readings.");}finally{setBusy(false);}
   }
-  const pending=(m:string)=>forMonth(m).filter(l=>!billed(l,m));
-  function canBill(m:string){const list=pending(m);return list.length>0&&list.every(l=>closing(l,m)&&starting(l,m));}
-  function requestBill(m:string){setFull([]);const partial=pending(m).some(l=>l.start_date>`${m}-01`||(l.end_date&&l.end_date<lastDay(m)));if(partial)setConfirmMonth(m);else void generate(m,[]);}
-  async function generate(m:string,fullIds:string[]){setBusy(true);try{
-    const {error}=await supabase.rpc("generate_monthly_bills",{p_billing_month:`${m}-01`,p_full_month_lease_ids:fullIds});
-    if(error)throw error;setConfirmMonth("");await refresh();say(`Bills created for ${monthLabel(m)}.`);
+  const pending=(m:string,id:string)=>propertyLeases(m,id).filter(l=>!billed(l,m));
+  function canBill(m:string,id:string){const list=pending(m,id);return m<thisMonth&&list.length>0&&list.every(l=>closing(l,m)&&starting(l,m));}
+  function requestBill(m:string,id:string){
+    if(!canBill(m,id))return;
+    setFull([]);
+    const partial=pending(m,id).some(l=>l.start_date>`${m}-01`||(l.end_date&&l.end_date<lastDay(m)));
+    if(partial)setConfirmTarget({month:m,propertyId:id});else void generate(m,id,[]);
+  }
+  async function generate(m:string,id:string,fullIds:string[]){setBusy(true);try{
+    const {error}=await supabase.rpc("generate_property_monthly_bills",{p_property_id:id,p_billing_month:`${m}-01`,p_full_month_lease_ids:fullIds});
+    if(error)throw error;setConfirmTarget(null);await refresh();say(`Bills created for ${monthLabel(m)}.`);
   }catch(e){say(e instanceof Error?e.message:(e as {message?:string})?.message||"Could not create bills.");}finally{setBusy(false);}}
-  const partial=confirmMonth?pending(confirmMonth).filter(l=>l.start_date>`${confirmMonth}-01`||(l.end_date&&l.end_date<lastDay(confirmMonth))):[];
+  const partial=confirmTarget?pending(confirmTarget.month,confirmTarget.propertyId).filter(l=>l.start_date>`${confirmTarget.month}-01`||(l.end_date&&l.end_date<lastDay(confirmTarget.month))):[];
   return <div className="space-y-5">
+    <section className="surface overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3 p-5 sm:px-6">
+        <div><h2 className="font-display text-base font-extrabold">Monthly billing status</h2>
+          <p className="mt-1 text-xs text-[#89938c]">Readings open when the billing month ends.</p></div>
+        <label className="flex items-center gap-2 text-xs font-semibold text-[#68756d]">Property
+          <select className="field w-auto" value={propertyFilter} onChange={e=>setPropertyFilter(e.target.value)}>
+            <option value="">All properties</option>{propertyOptions.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="max-h-[397px] overflow-auto"><table className="w-full min-w-[620px] text-left">
+        <thead className="sticky top-0 z-10 border-y border-[#eff1ed] bg-[#fafbf9] text-[10px] font-bold uppercase tracking-wide text-[#89938c]">
+          <tr><th className="px-5 py-3">Property</th><th className="px-4 py-3">Month / year</th><th className="px-4 py-3">Meter reading</th><th className="px-4 py-3">Billing status</th></tr>
+        </thead>
+        <tbody>{statusRows.map(({month:m,propertyId:id,propertyName,list})=>{
+          const read=list.filter(l=>closing(l,m)).length,paid=list.filter(l=>billed(l,m)).length;
+          return <tr key={`${id}-${m}`} className="h-[60px] border-b border-[#edf0eb] last:border-0">
+            <td className="px-5 py-2 text-xs font-bold">{propertyName}</td>
+            <td className="px-4 py-2 text-xs">{monthLabel(m)}</td>
+            <td className="px-4 py-2"><button className="btn-light px-3 py-2 text-xs" disabled={busy||m>=thisMonth}
+              title={m>=thisMonth?"Available on the first day of next month":"Open meter readings"}
+              onClick={()=>openReadings(m,id)}>{read===list.length?"Done":read===0?"Pending":"Enter readings"} · {read}/{list.length}</button></td>
+            <td className="px-4 py-2">{paid===list.length?<span className="text-xs font-bold text-[#36764e]">Billing is done</span>:
+              canBill(m,id)?<button className="btn-primary px-3 py-2 text-xs" disabled={busy} onClick={()=>requestBill(m,id)}>Create bill</button>:
+              <span className="text-xs text-[#89938c]">Pending</span>}</td>
+          </tr>;
+        })}</tbody>
+      </table>{!statusRows.length&&<p className="p-5 text-xs text-[#89938c]">No occupied units for this property.</p>}</div>
+    </section>
     <section className="surface p-5 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-display text-base font-extrabold">Electricity consumption by unit</h2><p className="mt-1 text-xs text-[#89938c]">{monthLabel(month)} · closing reading minus starting reading</p></div>
         <label className="flex items-center gap-2 text-xs font-semibold text-[#68756d]">Month and year <input aria-label="Chart month and year" className="field w-auto" type="month" value={month} onChange={e=>selectMonth(e.target.value)}/></label>
@@ -88,16 +139,6 @@ export function MonthlyBilling({readings,leases,units,tenants,properties,charges
         </div>
         <div className="mt-2 max-w-full truncate text-xs font-bold" title={unitLabel(l)}>{unitLabel(l)}</div><div className="max-w-full truncate text-[10px] text-[#89938c]" title={propertyLabel(l)}>{propertyLabel(l)}</div>
       </div>})}</div></div>:<p className="py-10 text-center text-xs text-[#89938c]">No leases for this month.</p>}
-    </section>
-    <section className="surface p-5 sm:p-6"><h2 className="font-display text-base font-extrabold">Enter closing readings</h2><p className="mt-1 text-xs text-[#89938c]">Save the readings for {monthLabel(month)}. Each becomes the next month’s starting value.</p>
-      <div className="mt-4 divide-y divide-[#edf0eb]">{scoped.map(l=>{const r=closing(l,month),start=starting(l,month),done=billed(l,month);return <div key={l.id} className="grid items-center gap-3 py-3 sm:grid-cols-[1fr_170px]"><div><div className="text-xs font-bold">{propertyLabel(l)} · {unitLabel(l)} · {tenantLabel(l)}</div><div className="mt-1 text-[11px] text-[#89938c]">Starting {start?Number(start.reading_value).toLocaleString("en-IN"):"missing"} · Closing date {shortDate(closingDate(l,month))}{done?" · Billed":""}</div></div>
-        <label className="text-[10px] text-[#89938c]">{r?"Saved closing reading":"Closing reading"}<input className="field mt-1" type="number" min="0" step="any" disabled={done} value={values[l.id]??(r?String(r.reading_value):"")} onChange={e=>setValues({...values,[l.id]:e.target.value})}/></label></div>})}</div>
-      <div className="mt-3 flex justify-end"><button className="btn-light" disabled={busy||!Object.values(values).some(v=>v!=="")} onClick={()=>void saveReadings()}>{busy?"Saving…":"Save all readings"}</button></div>
-    </section>
-    <section className="surface overflow-hidden"><div className="p-5 sm:px-6"><h2 className="font-display text-base font-extrabold">Monthly billing status</h2><p className="mt-1 text-xs text-[#89938c]">Select a month to view its chart and readings.</p></div>
-      <div className="overflow-x-auto"><table className="w-full min-w-[480px] text-left"><thead className="border-y border-[#eff1ed] bg-[#fafbf9] text-[10px] font-bold uppercase tracking-wide text-[#89938c]"><tr><th className="px-5 py-3">Month / year</th><th className="px-4 py-3">Meter reading</th><th className="px-4 py-3">Billing status</th></tr></thead>
-      <tbody>{months.map(m=>{const list=forMonth(m),read=list.filter(l=>closing(l,m)).length,paid=list.filter(l=>billed(l,m)).length;return <tr key={m} className={`border-b border-[#edf0eb] last:border-0 ${m===month?"bg-[#f2f7f0]":""}`}><td className="px-5 py-4"><button className="text-xs font-bold text-[#286848] hover:underline" onClick={()=>selectMonth(m)}>{monthLabel(m)}</button></td>
-        <td className="px-4 py-4"><Status done={list.length>0&&read===list.length} empty={!list.length} text={`${read}/${list.length}`}/></td><td className="px-4 py-4">{list.length>0&&paid===list.length?<span className="text-xs font-bold text-[#36764e]">Billing is done</span>:canBill(m)?<button className="btn-primary px-3 py-2 text-xs" disabled={busy} onClick={()=>requestBill(m)}>Create bill</button>:<span className="text-xs text-[#89938c]">{list.length?"Pending":"—"}</span>}</td></tr>})}</tbody></table></div>
     </section>
     <section className="surface">
       <div className="flex flex-wrap items-start justify-between gap-4 p-5 sm:px-6">
@@ -126,7 +167,31 @@ export function MonthlyBilling({readings,leases,units,tenants,properties,charges
       {selectedMonth&&combined.length>0&&<CombinedBillBreakdown key={selectedMonth+leaseFilter.join(",")} bills={combined} readings={readings} period={selectedMonth}/>}
       {selectedMonth&&combined.length>0&&combined.length<leaseFilter.length&&<p className="px-5 pb-4 text-xs text-[#89938c]">Leases without bills for this month are excluded.</p>}
     </section>
-    {confirmMonth&&<div className="fixed inset-0 z-40 grid place-items-center bg-black/40 p-4"><div className="surface w-full max-w-lg space-y-4 p-5"><h3 className="font-display text-lg font-bold">Partial month billing · {monthLabel(confirmMonth)}</h3><p className="text-xs text-[#89938c]">Choose how to bill each partial lease. Proration uses a 30-day month.</p>{partial.map(l=><label key={l.id} className="flex items-center justify-between gap-3 border-t border-[#edf0eb] pt-3 text-xs"><span>{unitLabel(l)} · {tenantLabel(l)}</span><select className="field w-auto" value={full.includes(l.id)?"full":"prorated"} onChange={e=>setFull(e.target.value==="full"?[...full,l.id]:full.filter(x=>x!==l.id))}><option value="prorated">Prorate by days</option><option value="full">Charge full month</option></select></label>)}<div className="flex justify-end gap-2"><button className="btn-light" onClick={()=>setConfirmMonth("")}>Cancel</button><button className="btn-primary" disabled={busy} onClick={()=>void generate(confirmMonth,full)}>Generate bills</button></div></div></div>}
+    {readingTarget&&<div className="fixed inset-0 z-40 grid place-items-center bg-black/40 p-4" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setReadingTarget(null);}}>
+      <section role="dialog" aria-modal="true" aria-label="Enter closing readings" className="surface flex max-h-[90vh] w-full max-w-xl flex-col p-5">
+        <div className="flex items-start justify-between gap-3"><div><h3 className="font-display text-lg font-bold">Enter closing readings</h3>
+          <p className="mt-1 text-xs text-[#89938c]">{properties.find(p=>p.id===readingTarget.propertyId)?.name} · {monthLabel(readingTarget.month)}</p></div>
+          <button aria-label="Close readings" disabled={busy} onClick={()=>setReadingTarget(null)}><X size={18}/></button></div>
+        <div className="mt-3 overflow-y-auto divide-y divide-[#edf0eb]">{readingLeases.map(l=>{
+          const m=readingTarget.month,r=closing(l,m),start=starting(l,m),done=billed(l,m);
+          return <div key={l.id} className="grid items-center gap-3 py-3 sm:grid-cols-[1fr_170px]"><div>
+            <div className="text-xs font-bold">{unitLabel(l)} · {tenantLabel(l)}</div>
+            <div className="mt-1 text-[11px] text-[#89938c]">Starting {start?Number(start.reading_value).toLocaleString("en-IN"):"missing"} · Closing {shortDate(closingDate(l,m))}{done?" · Billed":""}</div>
+          </div><label className="text-[10px] text-[#89938c]">{r?"Saved closing reading":"Closing reading"}
+            <input className="field mt-1" type="number" min="0" step="any" disabled={done||busy} value={values[l.id]??(r?String(r.reading_value):"")} onChange={e=>setValues({...values,[l.id]:e.target.value})}/></label></div>;
+        })}</div>
+        <div className="mt-3 flex justify-end"><button className="btn-primary" disabled={busy||!Object.values(values).some(v=>v!=="")} onClick={()=>void saveReadings()}>{busy?"Saving…":"Save all readings"}</button></div>
+      </section>
+    </div>}
+    {confirmTarget&&<div className="fixed inset-0 z-40 grid place-items-center bg-black/40 p-4"><div className="surface w-full max-w-lg space-y-4 p-5">
+      <h3 className="font-display text-lg font-bold">Partial month billing · {monthLabel(confirmTarget.month)}</h3>
+      <p className="text-xs text-[#89938c]">Choose how to bill each partial lease. Proration uses a 30-day month.</p>
+      {partial.map(l=><label key={l.id} className="flex items-center justify-between gap-3 border-t border-[#edf0eb] pt-3 text-xs"><span>{unitLabel(l)} · {tenantLabel(l)}</span>
+        <select className="field w-auto" value={full.includes(l.id)?"full":"prorated"} onChange={e=>setFull(e.target.value==="full"?[...full,l.id]:full.filter(x=>x!==l.id))}>
+          <option value="prorated">Prorate by days</option><option value="full">Charge full month</option></select></label>)}
+      <div className="flex justify-end gap-2"><button className="btn-light" onClick={()=>setConfirmTarget(null)}>Cancel</button>
+        <button className="btn-primary" disabled={busy} onClick={()=>void generate(confirmTarget.month,confirmTarget.propertyId,full)}>Generate bills</button></div>
+    </div></div>}
   </div>;
 }
 function Status({done,empty,text}:{done:boolean;empty:boolean;text:string}) {return <span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${done?"bg-[#eaf4ec] text-[#36764e]":"bg-[#fbf0dd] text-[#a07330]"}`}>{empty?"—":`${done?"Done":"Pending"} · ${text}`}</span>;}
