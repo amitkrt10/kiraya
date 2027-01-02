@@ -109,6 +109,8 @@ export function Reports({leases,units,properties,tenants,charges,payments,deposi
     }
   }
   const meterRows=meterEntries.sort((a,b)=>a.date.localeCompare(b.date)).map(e=>e.cells);
+  const consumptionBars=meterRows.filter(r=>typeof r[2]==="number"&&!String(r[0]).startsWith("Initial"));
+  const maxConsumption=Math.max(1,...consumptionBars.map(r=>Number(r[2])));
   const isBills=report==="bills";
   const headers=isBills?billHeaders:meterHeaders,rows=isBills?billRows:meterRows;
   const footer:Cell[]|undefined=isBills&&billRows.length?["Total","",totalBills,totalPayments,"",balance]:undefined;
@@ -132,7 +134,7 @@ export function Reports({leases,units,properties,tenants,charges,payments,deposi
       </div>
     </section>
     {!selected?<p className="surface p-6 text-xs text-[#89938c]">Select a property and lease to view the statement since inception.</p>:
-      <section className="surface overflow-hidden">
+      <><section className="surface overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 p-5">
           <div><h2 className="font-display text-base font-extrabold">{isBills?"Bill payment statement":"Meter reading statement"}</h2>
             <p className="mt-1 text-xs text-[#89938c]">{tenantLabel(selected)} · {properties.find(p=>p.id===property)?.name} / {unitLabel(selected)} · Since inception</p></div>
@@ -140,6 +142,22 @@ export function Reports({leases,units,properties,tenants,charges,payments,deposi
         </div>
         <StatementTable headers={headers} rows={rows} footer={footer} empty={isBills?"No bills or payments recorded for this lease.":"No meter readings recorded for this lease."}/>
         {isBills&&<p className="p-4 text-xs text-[#89938c]">Dues are the running balance. A negative balance indicates an advance.</p>}
+      </section>
+      {!isBills&&<section className="surface p-5 sm:p-6">
+        <h2 className="font-display text-base font-extrabold">Electricity consumption</h2>
+        <p className="mt-1 text-xs text-[#89938c]">Consumption in kWh for each recorded period.</p>
+        {consumptionBars.length?<div className="mt-4 overflow-x-auto">
+          <div className="flex min-w-max items-end gap-4 border-b border-[#dce5dc] px-2 pb-3 pt-3">
+            {consumptionBars.map((r,i)=><div key={i} className="flex w-[92px] flex-col items-center">
+              <div className="flex h-[170px] w-full flex-col items-center justify-end" title={`${r[0]} · ${r[2]} kWh`}>
+                <span className="mb-1 text-xs font-bold text-[#526259]">{Number(r[2]).toLocaleString("en-IN")}</span>
+                <div className="w-10 rounded-t-md bg-[#287653]" style={{height:`${Math.max(1,Number(r[2])/maxConsumption*82)}%`}}/>
+              </div>
+              <span className="mt-2 text-center text-[10px] text-[#68756d]">{r[0]}</span>
+            </div>)}
+          </div>
+        </div>:<p className="py-8 text-center text-xs text-[#89938c]">No consumption readings available.</p>}
       </section>}
+      </>}
   </div>;
 }
