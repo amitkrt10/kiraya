@@ -41,43 +41,49 @@ export function Reports({leases,units,properties,tenants,charges,payments,deposi
   const scopedLeases=leases.filter(l=>l.property_id===property&&["active","ended"].includes(l.status))
     .sort((a,b)=>(a.status==="active"?0:1)-(b.status==="active"?0:1)||compare(unitLabel(a),unitLabel(b))||compare(tenantLabel(a),tenantLabel(b)));
   const selected=scopedLeases.find(l=>l.id===lease);
-  const billHeaders=["Date","Bills","Payments","Payment method","Dues"];
+  const billHeaders=["Date","Bill month","Bills","Payments","Payment method","Dues"];
   const meterHeaders=["Month","Reading","Consumption (kWh)"];
-  const events:{date:string;bill:number;payment:number;method:string;order:number}[]=[];
+  const events:{date:string;period:string;bill:number;payment:number;method:string;order:number}[]=[];
   if(selected){
     // Exit deductions are recorded in the deposit ledger, including for older
     // settlements whose charge-level deposit_applied field is zero.
     const exitDeductions=deposits.filter(d=>d.lease_id===lease&&d.transaction_type==="deduction"&&
       String(d.notes||"").trim().toLowerCase()==="applied to exit settlement"&&d.transaction_date);
     let duplicateApplied=exitDeductions.reduce((sum,d)=>sum+Number(d.amount||0),0);
-    const billDates=new Map<string,{amount:number;deposit:number}>();
+    const billDates=new Map<string,{date:string;period:string;amount:number;deposit:number}>();
     const leaseCharges=charges.filter(c=>c.lease_id===lease&&["due","paid"].includes(c.status))
       .sort((a,b)=>String(a.period_start).localeCompare(String(b.period_start)));
     for(const c of leaseCharges){
-      const date=String(c.period_start||"").slice(0,10);
-      if(!date)continue;
-      const group=billDates.get(date)||{amount:0,deposit:0};
+      const period=monthOf(c.period_start);
+      if(!/^\d{4}-\d{2}$/.test(period))continue;
+      const [year,month]=period.split("-").map(Number);
+      const nextMonth=new Date(Date.UTC(year,month,1)).toISOString().slice(0,10);
+      const exitCharge=String(c.label||"").toLowerCase().startsWith("exit ")||
+        (!!selected.end_date&&c.period_end===selected.end_date&&c.due_date===selected.end_date);
+      const date=exitCharge?String(c.due_date||c.period_end||nextMonth).slice(0,10):nextMonth;
+      const key=`${date}-${period}`;
+      const group=billDates.get(key)||{date,period,amount:0,deposit:0};
       const applied=Number(c.deposit_applied||0);
       const overlap=Math.min(applied,duplicateApplied);
       duplicateApplied-=overlap;
-      group.amount+=Number(c.amount||0);group.deposit+=applied-overlap;billDates.set(date,group);
+      group.amount+=Number(c.amount||0);group.deposit+=applied-overlap;billDates.set(key,group);
     }
-    for(const [date,g] of billDates){
-      events.push({date,bill:g.amount,payment:0,method:"—",order:0});
-      if(g.deposit>0)events.push({date,bill:0,payment:g.deposit,method:"Deposit applied",order:1});
+    for(const g of billDates.values()){
+      events.push({date:g.date,period:g.period,bill:g.amount,payment:0,method:"—",order:0});
+      if(g.deposit>0)events.push({date:g.date,period:"",bill:0,payment:g.deposit,method:"Deposit applied",order:1});
     }
     for(const d of exitDeductions){
-      events.push({date:String(d.transaction_date).slice(0,10),bill:0,payment:Number(d.amount||0),method:"Deposit applied",order:1});
+      events.push({date:String(d.transaction_date).slice(0,10),period:"",bill:0,payment:Number(d.amount||0),method:"Deposit applied",order:1});
     }
     for(const p of payments.filter(p=>p.lease_id===lease&&String(p.method).toLowerCase()!=="security deposit")){
-      if(p.paid_on)events.push({date:String(p.paid_on).slice(0,10),bill:0,payment:Number(p.amount||0),method:String(p.method||"—"),order:2});
+      if(p.paid_on)events.push({date:String(p.paid_on).slice(0,10),period:"",bill:0,payment:Number(p.amount||0),method:String(p.method||"—"),order:2});
     }
   }
   events.sort((a,b)=>a.date.localeCompare(b.date)||a.order-b.order);
   let balance=0,totalBills=0,totalPayments=0;
   const billRows:Cell[][]=events.map(e=>{
     totalBills+=e.bill;totalPayments+=e.payment;balance=Math.round((balance+e.bill-e.payment)*100)/100;
-    return [e.date,e.bill||"—",e.payment||"—",e.method,balance||"—"];
+    return [e.date,e.period?e.period.replace("-","/"):"—",e.bill||"—",e.payment||"—",e.method,balance||"—"];
   });
   const meterRows:Cell[][]=[];
   if(selected){
@@ -95,7 +101,7 @@ export function Reports({leases,units,properties,tenants,charges,payments,deposi
   }
   const isBills=report==="bills";
   const headers=isBills?billHeaders:meterHeaders,rows=isBills?billRows:meterRows;
-  const footer:Cell[]|undefined=isBills&&billRows.length?["Total",totalBills,totalPayments,"",balance]:undefined;
+  const footer:Cell[]|undefined=isBills&&billRows.length?["Total","",totalBills,totalPayments,"",balance]:undefined;
   return <div className="space-y-5">
     <section className="surface p-5">
       <div className="flex flex-wrap gap-2">
