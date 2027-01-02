@@ -10,14 +10,14 @@ import { DueBreakdown, dueBalance, dueMoney } from "@/components/due-breakdown";
 import { ExitCalculator, SettlementBreakdown } from "@/components/exit-calculator";
 import { money, shortDate } from "@/lib/money";
 
-type Tab = "overview" | "properties" | "tenants" | "leases" | "payments" | "reports" | "meters" | "deposits" | "exits" | "notes" | "team";
+type Tab = "overview" | "properties" | "tenants" | "leases" | "payments" | "reports" | "meters" | "exits" | "notes" | "team";
 type Row = Record<string, any>;
 const UNIT_TYPES = ["1BHK", "2BHK", "3BHK", "Office", "Warehouse", "Godown", "Other"];
 const tabs: { id: Tab; label: string; icon: typeof Home }[] = [
   { id:"overview",label:"Overview",icon:Home }, { id:"properties",label:"Properties",icon:Building2 },
   { id:"tenants",label:"Tenants",icon:Users }, { id:"leases",label:"Leases & rent",icon:FileText },
   { id:"meters",label:"Meters & billing",icon:Zap }, { id:"payments",label:"Payments",icon:CreditCard },
-  { id:"reports",label:"Reports",icon:BarChart3 }, { id:"deposits",label:"Deposits",icon:ShieldCheck },
+  { id:"reports",label:"Reports",icon:BarChart3 },
   { id:"exits",label:"Move-outs",icon:LogOut }, { id:"notes",label:"Notes",icon:StickyNote },
   { id:"team",label:"Admin access",icon:Users },
 ];
@@ -25,6 +25,7 @@ const tabs: { id: Tab; label: string; icon: typeof Home }[] = [
 export default function Dashboard({ displayName, email }: { displayName: string; email: string }) {
   const supabase = useMemo(() => createClient(), []);
   const [tab, setTab] = useState<Tab>("overview");
+  const [leaseView,setLeaseView]=useState<"leases"|"deposits">("leases");
   const [busy, setBusy] = useState(true);
   const [saving, setSaving] = useState(false);
   const [rows, setRows] = useState<Record<string, Row[]>>({});
@@ -245,16 +246,20 @@ export default function Dashboard({ displayName, email }: { displayName: string;
         <div className="flex items-center gap-2 sm:gap-4">{tab!=="overview"&&<div className="hidden items-center gap-2 rounded-lg border border-[#e7ebe5] bg-white px-3 py-2 text-[11px] text-[#89938c] sm:flex"><CalendarDays size={14}/> {greeting}</div>}<button title="Help" className="hidden text-[#87928a] hover:text-[#325a45] sm:block"><CircleHelp size={17}/></button></div>
       </header>
       <div className="mx-auto max-w-[1440px] px-5 pb-12 pt-7 sm:px-8">
-        {tab!=="overview"&&<div className="mb-7 flex flex-wrap items-end justify-between gap-4"><div><div className="text-xs font-semibold text-[#1d684d]">{greeting}</div><h1 className="mt-1 font-display text-[27px] font-extrabold tracking-[-.045em]">{title}</h1><p className="mt-1 text-[13px] text-[#89938c]">{tab==="tenants"?"Keep every tenancy and access detail in one place.":tab==="leases"?"Track active agreements and monthly rent.":tab==="team"?"Give a trusted family member admin access to this workspace.":"Manage your rental portfolio with a little more clarity."}</p></div>{tab!=="exits"&&tab!=="meters"&&tab!=="reports"&&<button className="btn-primary" onClick={()=>openModal(tab==="properties"?"property":tab==="tenants"?"tenant":tab==="leases"?"lease":tab==="payments"?"payment":tab==="deposits"?"deposit":tab==="notes"?"note":tab==="team"?"admin-invite":null)}><Plus size={16}/> {tab==="properties"?"Add property":tab==="tenants"?"Add tenant":tab==="leases"?"New lease":tab==="payments"?"Record payment":tab==="deposits"?"Add transaction":tab==="notes"?"Add note":tab==="team"?"Invite admin":""}</button>}</div>}
+        {tab!=="overview"&&<div className="mb-7 flex flex-wrap items-end justify-between gap-4"><div><div className="text-xs font-semibold text-[#1d684d]">{greeting}</div><h1 className="mt-1 font-display text-[27px] font-extrabold tracking-[-.045em]">{title}</h1><p className="mt-1 text-[13px] text-[#89938c]">{tab==="tenants"?"Keep every tenancy and access detail in one place.":tab==="leases"?"Track active agreements and monthly rent.":tab==="team"?"Give a trusted family member admin access to this workspace.":"Manage your rental portfolio with a little more clarity."}</p></div>{tab!=="exits"&&tab!=="meters"&&tab!=="reports"&&!(tab==="leases"&&leaseView==="deposits")&&<button className="btn-primary" onClick={()=>openModal(tab==="properties"?"property":tab==="tenants"?"tenant":tab==="leases"?"lease":tab==="payments"?"payment":tab==="notes"?"note":tab==="team"?"admin-invite":null)}><Plus size={16}/> {tab==="properties"?"Add property":tab==="tenants"?"Add tenant":tab==="leases"?"New lease":tab==="payments"?"Record payment":tab==="notes"?"Add note":tab==="team"?"Invite admin":""}</button>}</div>}
         {busy&&<div className="surface mb-5 flex items-center gap-3 px-5 py-4 text-sm text-[#758078]"><span className="h-4 w-4 animate-spin rounded-full border-2 border-[#d3ddd5] border-t-[#1d684d]"/>Getting your portfolio ready…</div>}
         {tab==="overview"&&<Overview props={props} units={units} tenants={tenants} activeLeases={activeLeases} payments={payments} charges={charges} rowsForReadings={rows.meter_readings||[]} onTab={setTab} />}
         {tab==="properties"&&<Properties properties={props} units={units} leases={leases} onAdd={()=>openModal("property")} onAddUnit={(p)=>openModal("unit-add",p)} onEditProperty={(p)=>openModal("property-edit",p)} onDeleteProperty={deleteProperty} onEditUnit={(u)=>openModal("unit-edit",u)} onDeleteUnit={deleteUnit} />}
         {tab==="tenants"&&<Tenants tenants={tenants} leases={leases} units={units} properties={props} access={accessLinks} onAdd={()=>openModal("tenant")} onIssue={(tenant)=>openModal("access",tenant)} onEdit={t=>openModal("tenant-edit",t)} onRevoke={revoke} />}
-        {tab==="leases"&&<Leases leases={filtered(leases.filter(l=>l.status!=="ended"),["status"])} tenants={tenants} properties={props} units={units} charges={charges} onAdd={()=>openModal("lease")} onEdit={l=>openModal("lease-edit",l)} onCharge={(l)=>{setTarget(l);setModal("charge");}} />}
+        {tab==="leases"&&<div className="mb-5 flex flex-wrap gap-2">
+          <button className={leaseView==="leases"?"btn-primary":"btn-light"} onClick={()=>setLeaseView("leases")}>Leases & rent</button>
+          <button className={leaseView==="deposits"?"btn-primary":"btn-light"} onClick={()=>setLeaseView("deposits")}>Deposits</button>
+        </div>}
+        {tab==="leases"&&leaseView==="leases"&&<Leases leases={filtered(leases.filter(l=>l.status!=="ended"),["status"])} tenants={tenants} properties={props} units={units} charges={charges} onAdd={()=>openModal("lease")} onEdit={l=>openModal("lease-edit",l)} onCharge={(l)=>{setTarget(l);setModal("charge");}} />}
         {tab==="payments"&&<Payments payments={payments} tenants={tenants} leases={leases} onAdd={()=>openModal("payment")} />}
         {tab==="reports"&&<Reports leases={leases} units={units} properties={props} tenants={tenants} charges={charges} payments={payments} deposits={rows.deposit_transactions||[]} exits={rows.tenant_exits||[]} readings={rows.meter_readings||[]}/>}
         {tab==="meters"&&<MonthlyBilling readings={rows.meter_readings||[]} leases={leases} units={units} tenants={tenants} properties={props} charges={charges} ownerId={ownerId} refresh={refresh} say={say} />}
-        {tab==="deposits"&&<Deposits records={rows.deposit_transactions||[]} leases={leases} tenants={tenants} units={units} properties={props} onAdd={l=>openModal("deposit",l||null)} onEdit={r=>openModal("deposit-edit",r)} />}
+        {tab==="leases"&&leaseView==="deposits"&&<Deposits records={rows.deposit_transactions||[]} leases={leases} tenants={tenants} units={units} properties={props} onAdd={l=>openModal("deposit",l||null)} onEdit={r=>openModal("deposit-edit",r)} />}
     {tab==="exits"&&<Exits exits={rows.tenant_exits||[]} leases={leases} tenants={tenants} properties={props} units={units} charges={charges} onPayment={l=>openModal("moveout-payment",l||null)} onCalculate={()=>openModal("exit")} onEdit={e=>void editSettlement(e)} onDelete={e=>void deleteSettlement(e)} onCloseLease={e=>void closeSettlement(e)} onRefund={e=>void completeRefund(e)} onView={(l,e)=>setViewSettlement({record:e,label:[tenantName(tenants,l.tenant_id),props.find(p=>p.id===l.property_id)?.name||"Property",units.find(u=>u.id===l.unit_id)?.label||"Unit"].join(" · ")})}/>}
         {tab==="notes"&&<Notes notes={rows.notes||[]} tenants={tenants} properties={props} onAdd={()=>openModal("note")}/>}
         {tab==="team"&&ownerId===userId&&<TeamAccess admins={rows.workspace_admins||[]} onRevoke={revokeAdmin}/>}
