@@ -25,6 +25,7 @@ export function MonthlyBilling({readings,leases,units,tenants,properties,charges
   const [full,setFull]=useState<string[]>([]);
   const [leaseFilter,setLeaseFilter]=useState<string[]>([]);
   const [historyMonth,setHistoryMonth]=useState("");
+  const [graphLeaseId,setGraphLeaseId]=useState("");
   const relevant=leases.filter(l=>["active","ended"].includes(l.status));
   const forMonth=(m:string)=>relevant.filter(l=>l.start_date<=lastDay(m)&&(!l.end_date||l.end_date>=`${m}-01`));
   const closingDate=(l:Row,m:string)=>l.end_date&&l.end_date<=lastDay(m)?l.end_date:`${shiftMonth(m,1)}-01`;
@@ -50,6 +51,14 @@ export function MonthlyBilling({readings,leases,units,tenants,properties,charges
     const items=billedCharges.filter(c=>c.lease_id===l.id&&String(c.period_start).slice(0,7)===selectedMonth);
     return items.length?[{lease:l,charges:items,unit:String(unitLabel(l)),tenant:String(tenantLabel(l)),property:String(propertyLabel(l))}]:[];
   }).sort((a,b)=>a.unit.localeCompare(b.unit,"en",{numeric:true})||a.tenant.localeCompare(b.tenant));
+  const selectedLeases=leaseOptions.filter(l=>leaseFilter.includes(l.id));
+  const graphLease=selectedLeases.find(l=>l.id===graphLeaseId)||selectedLeases[0];
+  const graphData=graphLease?months.slice().reverse().filter(m=>m<thisMonth&&graphLease.start_date<=lastDay(m)&&(!graphLease.end_date||graphLease.end_date>=`${m}-01`)).map(m=>{
+    const start=starting(graphLease,m),end=closing(graphLease,m);
+    const value=start&&end?Number(end.reading_value)-Number(start.reading_value):null;
+    return {month:m,value:value!==null&&value>=0?value:null};
+  }):[];
+  const graphMax=Math.max(1,...graphData.map(d=>d.value??0));
   const consumption=(l:Row)=>{const start=starting(l,month),end=closing(l,month);return start&&end?Number(end.reading_value)-Number(start.reading_value):null;};
   const chartMax=Math.max(1,...scoped.map(l=>Math.max(0,consumption(l)??0)));
   const propertyOptions=properties.filter(p=>relevant.some(l=>l.property_id===p.id))
@@ -127,19 +136,7 @@ export function MonthlyBilling({readings,leases,units,tenants,properties,charges
         })}</tbody>
       </table>{!statusRows.length&&<p className="p-5 text-xs text-[#89938c]">No occupied units for this property.</p>}</div>
     </section>
-    <section className="surface p-5 sm:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-display text-base font-extrabold">Electricity consumption by unit</h2><p className="mt-1 text-xs text-[#89938c]">{monthLabel(month)} · closing reading minus starting reading</p></div>
-        <label className="flex items-center gap-2 text-xs font-semibold text-[#68756d]">Month and year <input aria-label="Chart month and year" className="field w-auto" type="month" value={month} onChange={e=>selectMonth(e.target.value)}/></label>
-      </div>
-      <div className="mt-5 flex items-center gap-2 text-xs text-[#68756d]"><i className="h-3 w-3 rounded-sm bg-[#287653]"/>Units consumed (kWh)</div>
-      {scoped.length?<div className="mt-4 overflow-x-auto"><div className="flex min-w-max items-end gap-5 border-b border-[#e2e9e1] px-3 pb-2 pt-6">{scoped.map(l=>{const usage=consumption(l);return <div key={l.id} className="flex w-[120px] flex-col items-center">
-        <div className="flex h-[180px] w-full flex-col items-center justify-end" title={usage===null?"Reading pending":`${usage.toLocaleString("en-IN")} kWh`}>
-          <span className="mb-1 text-[11px] font-bold text-[#526259]">{usage===null?"Pending":usage<0?"Check readings":usage.toLocaleString("en-IN")}</span>
-          <div className="w-12 rounded-t-md" style={{height:usage===null||usage<0?"2px":`${Math.max(1,usage/chartMax*82)}%`,background:usage===null||usage<0?"#e3e8e1":"#287653"}}/>
-        </div>
-        <div className="mt-2 max-w-full truncate text-xs font-bold" title={unitLabel(l)}>{unitLabel(l)}</div><div className="max-w-full truncate text-[10px] text-[#89938c]" title={propertyLabel(l)}>{propertyLabel(l)}</div>
-      </div>})}</div></div>:<p className="py-10 text-center text-xs text-[#89938c]">No leases for this month.</p>}
-    </section>
+    <div className="grid items-start gap-5 lg:grid-cols-2">
     <section className="surface">
       <div className="flex flex-wrap items-start justify-between gap-4 p-5 sm:px-6">
         <div><h2 className="font-display text-base font-extrabold">Bill history</h2><p className="mt-1 text-xs text-[#89938c]">Select leases and a month to share a combined bill breakup.</p></div>
@@ -166,6 +163,42 @@ export function MonthlyBilling({readings,leases,units,tenants,properties,charges
       {leaseFilter.length>0&&selectedMonth&&!combined.length&&<p className="px-5 pb-5 text-xs text-[#89938c]">No bills for the selected leases in this month.</p>}
       {selectedMonth&&combined.length>0&&<CombinedBillBreakdown key={selectedMonth+leaseFilter.join(",")} bills={combined} readings={readings} period={selectedMonth}/>}
       {selectedMonth&&combined.length>0&&combined.length<leaseFilter.length&&<p className="px-5 pb-4 text-xs text-[#89938c]">Leases without bills for this month are excluded.</p>}
+    </section>
+      <section className="surface min-w-0 p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div><h2 className="font-display text-base font-extrabold">Monthly electricity consumption</h2>
+            <p className="mt-1 text-xs text-[#89938c]">Closing reading minus starting reading, in kWh.</p></div>
+          {selectedLeases.length>1&&<label className="w-full text-xs font-semibold text-[#68756d]">Graph lease
+            <select className="field mt-1 w-full" value={graphLease?.id||""} onChange={e=>setGraphLeaseId(e.target.value)}>
+              {selectedLeases.map(l=><option key={l.id} value={l.id}>{tenantLabel(l)} · {propertyLabel(l)} / {unitLabel(l)}</option>)}
+            </select>
+          </label>}
+        </div>
+        {graphLease?<><p className="mt-3 text-xs font-semibold text-[#526259]">{tenantLabel(graphLease)} · {propertyLabel(graphLease)} / {unitLabel(graphLease)}</p>
+          {graphData.length?<div className="mt-4 overflow-x-auto"><div className="flex min-w-max items-end gap-3 border-b border-[#e2e9e1] px-2 pb-2 pt-3">
+            {graphData.map(d=><div key={d.month} className="flex w-[78px] flex-col items-center">
+              <div className="flex h-[180px] w-full flex-col items-center justify-end" title={d.value===null?"Reading pending":`${d.value} kWh`}>
+                <span className="mb-1 text-[10px] font-bold text-[#526259]">{d.value===null?"Pending":d.value.toLocaleString("en-IN")}</span>
+                <div className="w-9 rounded-t-md" style={{height:d.value===null?"2px":`${Math.max(1,d.value/graphMax*82)}%`,background:d.value===null?"#e3e8e1":"#287653"}}/>
+              </div>
+              <span className="mt-2 text-[10px] text-[#68756d]">{new Intl.DateTimeFormat("en-IN",{month:"short",year:"2-digit"}).format(monthDate(d.month))}</span>
+            </div>)}
+          </div></div>:<p className="py-8 text-center text-xs text-[#89938c]">No completed months for this lease yet.</p>}
+        </>:<p className="py-8 text-center text-xs text-[#89938c]">Select a lease in Bill history to view its consumption.</p>}
+      </section>
+    </div>
+    <section className="surface p-5 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-display text-base font-extrabold">Electricity consumption by unit</h2><p className="mt-1 text-xs text-[#89938c]">{monthLabel(month)} · closing reading minus starting reading</p></div>
+        <label className="flex items-center gap-2 text-xs font-semibold text-[#68756d]">Month and year <input aria-label="Chart month and year" className="field w-auto" type="month" value={month} onChange={e=>selectMonth(e.target.value)}/></label>
+      </div>
+      <div className="mt-5 flex items-center gap-2 text-xs text-[#68756d]"><i className="h-3 w-3 rounded-sm bg-[#287653]"/>Units consumed (kWh)</div>
+      {scoped.length?<div className="mt-4 overflow-x-auto"><div className="flex min-w-max items-end gap-5 border-b border-[#e2e9e1] px-3 pb-2 pt-6">{scoped.map(l=>{const usage=consumption(l);return <div key={l.id} className="flex w-[120px] flex-col items-center">
+        <div className="flex h-[180px] w-full flex-col items-center justify-end" title={usage===null?"Reading pending":`${usage.toLocaleString("en-IN")} kWh`}>
+          <span className="mb-1 text-[11px] font-bold text-[#526259]">{usage===null?"Pending":usage<0?"Check readings":usage.toLocaleString("en-IN")}</span>
+          <div className="w-12 rounded-t-md" style={{height:usage===null||usage<0?"2px":`${Math.max(1,usage/chartMax*82)}%`,background:usage===null||usage<0?"#e3e8e1":"#287653"}}/>
+        </div>
+        <div className="mt-2 max-w-full truncate text-xs font-bold" title={unitLabel(l)}>{unitLabel(l)}</div><div className="max-w-full truncate text-[10px] text-[#89938c]" title={propertyLabel(l)}>{propertyLabel(l)}</div>
+      </div>})}</div></div>:<p className="py-10 text-center text-xs text-[#89938c]">No leases for this month.</p>}
     </section>
     {readingTarget&&<div className="fixed inset-0 z-40 grid place-items-center bg-black/40 p-4" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setReadingTarget(null);}}>
       <section role="dialog" aria-modal="true" aria-label="Enter closing readings" className="surface flex max-h-[90vh] w-full max-w-xl flex-col p-5">
