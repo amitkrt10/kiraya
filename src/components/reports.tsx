@@ -29,8 +29,8 @@ function StatementTable({headers,rows,footer,empty}:{headers:string[];rows:Cell[
   </table></div>;
 }
 
-export function Reports({leases,units,properties,tenants,charges,payments,deposits,readings}:{
-  leases:Row[];units:Row[];properties:Row[];tenants:Row[];charges:Row[];payments:Row[];deposits:Row[];readings:Row[];
+export function Reports({leases,units,properties,tenants,charges,payments,deposits,exits,readings}:{
+  leases:Row[];units:Row[];properties:Row[];tenants:Row[];charges:Row[];payments:Row[];deposits:Row[];exits:Row[];readings:Row[];
 }){
   const [report,setReport]=useState<"bills"|"meters">("bills");
   const [property,setProperty]=useState("");
@@ -85,20 +85,30 @@ export function Reports({leases,units,properties,tenants,charges,payments,deposi
     totalBills+=e.bill;totalPayments+=e.payment;balance=Math.round((balance+e.bill-e.payment)*100)/100;
     return [e.date,e.period?e.period.replace("-","/"):"—",e.bill||"—",e.payment||"—",e.method,balance||"—"];
   });
-  const meterRows:Cell[][]=[];
+  const meterEntries:{date:string;cells:Cell[]}[]=[];
   if(selected){
-    const records=readings.filter(r=>r.lease_id===lease&&r.reading_type==="Electricity")
-      .sort((a,b)=>String(a.reading_date).localeCompare(String(b.reading_date))||Number(!!b.is_move_in)-Number(!!a.is_move_in));
+    const finalExits=exits.filter(e=>e.lease_id===lease&&e.state==="closed"&&e.exit_date&&
+      e.settlement?.final_reading!==null&&e.settlement?.final_reading!==undefined);
+    const records=readings.filter(r=>r.lease_id===lease&&r.reading_type==="Electricity");
     for(const r of records){
-      if(r.is_move_in){meterRows.push([`Initial · ${String(r.reading_date).slice(0,10)}`,Number(r.reading_value),0]);continue;}
+      const date=String(r.reading_date).slice(0,10);
+      if(finalExits.some(e=>String(e.exit_date).slice(0,10)===date&&Number(e.settlement.final_reading)===Number(r.reading_value)))continue;
+      if(r.is_move_in){meterEntries.push({date,cells:[`Initial · ${date}`,Number(r.reading_value),0]});continue;}
       const period=monthOf(r.billing_period);
       if(!period)continue;
       const start=readings.find(x=>x.lease_id===lease&&x.reading_type==="Electricity"&&
         (monthOf(selected.start_date)===period?x.is_move_in&&x.reading_date===selected.start_date:!x.is_move_in&&x.reading_date===`${period}-01`));
       const usage=start?Number(r.reading_value)-Number(start.reading_value):null;
-      meterRows.push([period.replace("-","/"),Number(r.reading_value),usage!==null&&usage>=0?usage:"—"]);
+      meterEntries.push({date,cells:[period.replace("-","/"),Number(r.reading_value),usage!==null&&usage>=0?usage:"—"]});
+    }
+    for(const e of finalExits){
+      const date=String(e.exit_date).slice(0,10),final=Number(e.settlement.final_reading);
+      const previous=e.settlement.previous_reading;
+      const usage=previous!==null&&previous!==undefined?final-Number(previous):null;
+      meterEntries.push({date,cells:[`Final · ${date}`,final,usage!==null&&usage>=0?usage:"—"]});
     }
   }
+  const meterRows=meterEntries.sort((a,b)=>a.date.localeCompare(b.date)).map(e=>e.cells);
   const isBills=report==="bills";
   const headers=isBills?billHeaders:meterHeaders,rows=isBills?billRows:meterRows;
   const footer:Cell[]|undefined=isBills&&billRows.length?["Total","",totalBills,totalPayments,"",balance]:undefined;
