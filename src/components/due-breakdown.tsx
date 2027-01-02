@@ -19,7 +19,7 @@ export function DueBreakdown({tenant,unit,property,lease,charges,readings,billPe
   for(const c of current){const label=String(c.label||"Charge");grouped.set(label,(grouped.get(label)||0)+(billPeriod?Number(c.amount||0):dueBalance(c)+Number(c.credit_applied||0)));}
   const lines=[...grouped.entries()].sort((a,b)=>["Rent","Electricity","Maintenance"].indexOf(a[0])-["Rent","Electricity","Maintenance"].indexOf(b[0]));
   const credit=current.reduce((sum,c)=>sum+Number(c.credit_applied||0),0);
-  if(credit>0)lines.push(["Advance credit",-credit]);
+  if(credit>0)lines.push(["Previous Balance",-credit]);
   const paid= billPeriod?current.reduce((sum,c)=>sum+Math.max(0,Number(c.paid_amount||0)-Number(c.credit_applied||0)),0):0;
   if(paid>0)lines.push(["Payments applied",-paid]);
   if(previous>0)lines.push(["Previous due",previous]);
