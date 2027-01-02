@@ -328,12 +328,10 @@ function Tenants(props:React.ComponentProps<typeof ActiveTenants> & {units:Row[]
   const activeLeases=(id:string)=>leases.filter(l=>l.tenant_id===id&&l.status==="active");
   const endedLeases=(id:string)=>leases.filter(l=>l.tenant_id===id&&l.status==="ended")
     .sort((a,b)=>String(b.end_date||"").localeCompare(String(a.end_date||"")));
-  const latestMoveIn=(id:string)=>activeLeases(id).map(l=>String(l.start_date||"")).sort().at(-1)||"";
-  const inactive=tenants.filter(t=>endedLeases(t.id).length&&!activeLeases(t.id).length)
-    .sort((a,b)=>String(endedLeases(a.id)[0]?.end_date||"").localeCompare(String(endedLeases(b.id)[0]?.end_date||"")));
+  const byName=(a:Row,b:Row)=>String(a.name||"").localeCompare(String(b.name||""),"en",{sensitivity:"base"});
+  const inactive=tenants.filter(t=>endedLeases(t.id).length&&!activeLeases(t.id).length).sort(byName);
   const inactiveIds=new Set(inactive.map(t=>t.id));
-  const active=tenants.filter(t=>!inactiveIds.has(t.id))
-    .sort((a,b)=>latestMoveIn(a.id).localeCompare(latestMoveIn(b.id))||String(a.name).localeCompare(String(b.name)));
+  const active=tenants.filter(t=>!inactiveIds.has(t.id)).sort(byName);
   return <div className="space-y-5">
     <ActiveTenants {...props} tenants={active}/>
     <section className="surface overflow-hidden"><h2 className="px-5 py-4 font-display text-base font-extrabold">Inactive tenants</h2>
